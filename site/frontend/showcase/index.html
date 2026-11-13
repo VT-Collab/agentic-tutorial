@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Showcase · Agentic Policies</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <main>
+    <section id="view">
+      <canvas id="canvas"></canvas>
+      <div id="status"></div>
+      <button id="interrupt" hidden>Stop &amp; correct</button>
+      <div id="relations"></div>
+      <div id="toast" hidden></div>
+      <div id="queue" hidden></div>
+    </section>
+    <aside>
+      <h1><a href="/" class="home">Agentic Policies</a></h1>
+      <div class="row">
+        <label>Robot <select id="embodiment"></select></label>
+        <label>Scene <select id="scene"></select></label>
+      </div>
+      <div class="row">
+        <label>Method <select id="policy"></select></label>
+        <label>Model <select id="model"></select></label>
+      </div>
+      <p id="blurb"></p>
+      <form id="task-form">
+        <input id="task" placeholder="put the red cube on the blue cube" autocomplete="off" />
+        <button>Run</button>
+      </form>
+      <div id="review" hidden>
+        <div id="review-text"></div>
+        <div id="review-bar"><div></div></div>
+        <form id="review-form">
+          <input id="correction" placeholder="Correction (empty = approve)" autocomplete="off" />
+          <button>Send</button>
+        </form>
+      </div>
+      <ol id="plan" hidden></ol>
+      <div id="log"></div>
+      <form id="say-form">
+        <input id="say" placeholder="Say something to the robot" autocomplete="off" />
+      </form>
+      <details id="memory-box">
+        <summary>Memory <button id="forget" type="button">clear</button></summary>
+        <ul id="memory"></ul>
+      </details>
+    </aside>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

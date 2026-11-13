@@ -6,6 +6,6 @@ cp .env.example .env      # add LLM_API_KEY for the ARC models; "mock" works wit
 docker compose up --build
 ```
 
-Open http://localhost:5173.
+Open http://localhost:5173 (home), /showcase, /tutorial.
 
 Tests: `docker compose run --rm backend pytest -q`

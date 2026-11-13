@@ -85,3 +85,4 @@ details summary { cursor: pointer; font-size: 14px; }
 #plan li.completed { color: var(--muted); text-decoration: line-through; }
 #plan li.in_progress { font-weight: bold; }
 #plan li.cancelled { color: var(--muted); }
+.home { color: inherit; text-decoration: none; }

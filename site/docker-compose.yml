@@ -4,12 +4,21 @@ services:
     build: ./backend
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
     env_file: .env
+    environment:
+      # the key stays in llm-relay; model-written code runs in this container
+      LLM_BASE_URL: http://llm-relay:8001/v1
+      LLM_API_KEY: ${RELAY_TOKEN:?set RELAY_TOKEN in .env}
     volumes:
       - ./backend:/srv
     ports:
       - "8000:8000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # reach llama-server / an ARC tunnel on the host
+    depends_on:
+      - llm-relay
+
+  llm-relay:
+    build: ./backend
+    command: uvicorn app.llm_relay:app --host 0.0.0.0 --port 8001
+    env_file: .env      # LLM_BASE_URL, LLM_API_KEY, RELAY_TOKEN; not published to the host
 
   frontend:
     build:

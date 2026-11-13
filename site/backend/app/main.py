@@ -16,12 +16,14 @@ from .policies import PLANNED, POLICIES
 from .sim.embodiments import EMBODIMENTS
 from .sim.scenes import SCENES, embodiments_for
 from .worker import worker_main
+from .tutorial_api import router as tutorial_router
 
 MAX_SESSIONS = int(os.environ.get("MAX_SESSIONS", "4"))
 IDLE_TIMEOUT_S = float(os.environ.get("IDLE_TIMEOUT_S", "900"))
 CTX = mp.get_context("spawn")
 
 app = FastAPI(title="agentic policies playground")
+app.include_router(tutorial_router)
 app.mount("/assets/pybullet_data", StaticFiles(directory=pybullet_data.getDataPath()), name="pybullet_data")
 app.mount("/assets/robots", StaticFiles(directory=Path(__file__).resolve().parent.parent / "assets" / "robots"), name="robots")
 app.mount("/assets/objects", StaticFiles(directory=Path(__file__).resolve().parent.parent / "assets" / "objects"), name="objects")

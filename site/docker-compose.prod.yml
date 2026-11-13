@@ -1,4 +1,5 @@
 # VPS: docker compose -f docker-compose.prod.yml up -d --build
+# Only llm-relay holds the ARC key. The backend (which runs model-written code) has just RELAY_TOKEN.
 services:
   web:
     build:
@@ -13,37 +14,38 @@ services:
       - "80:80"
       - "443:443"
     depends_on: [backend]
+    networks: [edge]
     restart: unless-stopped
 
   backend:
     build: ./backend
     environment:
-      LLM_BASE_URL: http://gateway:4000/v1
-      LLM_API_KEY: ${GATEWAY_KEY}
+      LLM_BASE_URL: http://llm-relay:8001/v1
+      LLM_API_KEY: ${RELAY_TOKEN:?set RELAY_TOKEN}
       LLM_MODELS: ${LLM_MODELS:-gpt-oss-120b,DeepSeek-V4.1-Flash}
       LLM_VISION_MODELS: DeepSeek-V4.1-Flash
       LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL:-gpt-oss-120b}
       MAX_SESSIONS: ${MAX_SESSIONS:-4}
     read_only: true
     tmpfs: [/tmp]
-    networks: [internal, edge]
+    networks: [edge, internal]       # internal has no route out: only llm-relay is reachable
     restart: unless-stopped
 
-  gateway:
-    image: ghcr.io/berriai/litellm:main-v1.55.8
-    command: ["--config", "/config.yaml", "--port", "4000"]
-    volumes:
-      - ./deploy/litellm.yaml:/config.yaml:ro
+  llm-relay:
+    build: ./backend
+    command: uvicorn app.llm_relay:app --host 0.0.0.0 --port 8001
     environment:
-      LITELLM_MASTER_KEY: ${GATEWAY_KEY}
-      ARC_API_KEY: ${ARC_API_KEY}
+      LLM_BASE_URL: https://llm-api.arc.vt.edu/api/v1
+      LLM_API_KEY: ${ARC_API_KEY:?set ARC_API_KEY}
+      RELAY_TOKEN: ${RELAY_TOKEN:?set RELAY_TOKEN}
+    read_only: true
     networks: [internal, egress]
     restart: unless-stopped
 
 networks:
-  internal:
-    internal: true    # backend can only reach the gateway
   edge: {}
+  internal:
+    internal: true
   egress: {}
 
 volumes:

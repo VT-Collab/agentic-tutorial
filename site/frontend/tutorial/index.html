@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tutorial · Agentic Policies</title>
+  <link rel="stylesheet" href="/src/tutorial/tutorial.css" />
+</head>
+<body>
+  <main>
+    <article id="notebook">
+      <header>
+        <a href="/" class="crumb">Agentic Policies</a>
+        <h1>Build an agentic policy</h1>
+        <p class="lede">
+          An agentic policy is an off-the-shelf language model plus a <em>harness</em> that connects it to a robot.
+          The model acts in a closed loop: it decides what to sense or how to move, sees the result, and decides again.
+          Here you build one from scratch, about 60 lines of Python, one cell at a time.
+        </p>
+        <p class="hint">Each cell runs in your browser. Edit anything. <kbd>Shift</kbd>+<kbd>Enter</kbd> runs a cell.</p>
+      </header>
+
+      <section id="world">
+        <h2><span>0</span> The world</h2>
+        <p>
+          A table, three blocks and a gripper. The world is provided (it stands in for a real robot and its
+          controllers); everything after this cell is yours to build. Run it, and the table appears on the right.
+        </p>
+        <div class="cell"><script type="text/x-python">
+world.reset()
+print(world.detect())
+</script></div>
+      </section>
+
+      <section id="tools">
+        <h2><span>1</span> Tools <span class="m">\mathcal{T}</span></h2>
+        <p>
+          Tools are the model's only connection to the robot. Some sense, some move, some do neither.
+          You decide what each tool returns, because that is all the model will ever see.
+          The docstrings matter: they become the model's manual.
+        </p>
+        <div class="cell"><script type="text/x-python">
+def detect():
+    """Where every block is: {name: [x, y, z]} in meters, z at the block's center."""
+    return world.detect()
+
+def move_to(x, y, z):
+    """Move the gripper in a straight line to (x, y, z)."""
+    return world.move_to(x, y, z)
+
+def grasp():
+    """Close the gripper. It holds a block if the gripper is at that block's center."""
+    return world.grasp()
+
+def release():
+    """Open the gripper. A held block drops onto whatever is below it."""
+    world.release()
+
+def done(summary):
+    """Call this when the task is complete."""
+    world.finished = summary
+    print("done:", summary)
+
+TOOLS = [detect, move_to, grasp, release, done]
+</script></div>
+        <p>Before handing the tools to a model, be the model yourself: pick up the red block.</p>
+        <div class="cell"><script type="text/x-python">
+red = detect()["red block"]
+move_to(red[0], red[1], 0.15)   # above it
+move_to(*red)                   # down to its center
+grasp()
+move_to(red[0], red[1], 0.15)   # lift
+print("holding:", world.holding)
+</script></div>
+      </section>
+
+      <section id="actions">
+        <h2><span>2</span> Actions are code</h2>
+        <p>
+          The model's action <span class="m">a_k</span> is a short program written against the tools.
+          Running it returns an observation: whatever it printed, or the error.
+        </p>
+        <div class="eq">o_{k+1} = \mathrm{Exec}(a_k)</div>
+        <div class="cell"><script type="text/x-python">
+namespace = {f.__name__: f for f in TOOLS}     # all that action code can call
+
+def execute(action):
+    """Exec(a): run the action, return the observation."""
+    return run_code(action, namespace)
+
+a = "print(detect())"
+o = execute(a)
+print(o)
+</script></div>
+        <p class="aside">
+          One action can take a long time: <code>move_to</code> sends many low-level commands before it returns.
+          So <span class="m">k</span> counts the model's decisions and <span class="m">t</span> counts the robot's control
+          steps. Watch both counters on the right.
+        </p>
+      </section>
+
+      <section id="context">
+        <h2><span>3</span> Context <span class="m">h</span></h2>
+        <p>
+          The model never sees the scene directly. It sees what its actions returned. The context is that record,
+          and it grows by one (action, observation) pair per decision.
+        </p>
+        <div class="eq">h_{k+1} = (h_k,\ a_k,\ o_{k+1})</div>
+        <div class="cell"><script type="text/x-python">
+world.reset()
+h = Context()                          # h_0 is empty
+h.append((a, execute(a)))              # h_1
+b = "move_to(0, 0, 0.2)\nprint('gripper at', detect())"
+h.append((b, execute(b)))              # h_2
+</script></div>
+      </section>
+
+      <section id="prompt">
+        <h2><span>4</span> Prompt <span class="m">\rho</span></h2>
+        <p>
+          The prompt gives the model its role, documents the tools and states the rules. It stays the same for every
+          task. Rules here guide the model but don't guarantee anything; limits that must hold go in the tools
+          (chapter 9).
+        </p>
+        <div class="cell"><script type="text/x-python">
+def make_prompt(tools):
+    return f"""You control a robot arm above a table by writing Python.
+Each turn, reply with one ```python block. You will see its printed output next turn.
+
+Tools:
+{tool_docs(tools)}
+
+Rules:
+- Units are meters. x is forward, y is left, z is up; the table is at z = 0.
+- Lift to z = 0.15 before moving sideways, so you don't knock other blocks.
+- Call done(summary) when the task is complete."""
+
+PROMPT = make_prompt(TOOLS)
+print(PROMPT)
+</script></div>
+      </section>
+
+      <section id="model">
+        <h2><span>5</span> Model <span class="m">\pi</span></h2>
+        <p>
+          Any chat model works. A small model is fast, a large one reasons better. To run without a key, start with
+          <code>scripted_model</code>: a stand-in that follows a fixed plan (it is not smart; read it in
+          <a href="#runtime">the runtime</a>). Then pick a real model from the menu and rerun.
+        </p>
+        <div class="cell" data-model-picker><script type="text/x-python">
+model = scripted_model
+
+reply = model([{"role": "system", "content": PROMPT},
+               {"role": "user", "content": "Task: put the red block on the blue block"}])
+print(reply)
+</script></div>
+      </section>
+
+      <section id="loop">
+        <h2><span>6</span> The loop</h2>
+        <p>
+          Now the agentic policy itself. At each step the model sees the task <span class="m">\tau</span>, the prompt
+          <span class="m">\rho</span> and the context <span class="m">h_k</span>, and writes the next action.
+          The episode ends when the model calls <code>done</code> or the budget runs out.
+        </p>
+        <div class="eq">a_k \sim \pi(\cdot \mid \tau,\ \rho,\ h_k)</div>
+        <div class="cell"><script type="text/x-python">
+def policy(task, prompt, h):
+    """a_k ~ pi(. | task, prompt, h_k): show the model everything so far, get its next action."""
+    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": task}]
+    for a, o in h:
+        messages += [{"role": "assistant", "content": a}, {"role": "user", "content": o}]
+    return code_from(model(messages))
+
+def run_episode(task, h=(), budget=10):
+    """One attempt at a task: decide, act, observe, repeat."""
+    h = Context(h)
+    for k in range(budget):
+        a = policy(task, PROMPT, h)    # decide
+        o = execute(a)                 # act and observe
+        h.append((a, o))               # remember
+        if world.finished:
+            break
+    return h
+
+world.reset()
+h = run_episode("Task: put the red block on the blue block")
+print("success:", world.on("red block", "blue block"), "| decisions k =", len(h), "| control steps t =", world.t)
+</script></div>
+        <p>
+          That's a complete agentic policy. Notice what isn't there: no fixed sequence of calls. The model chose to look
+          before moving and when to stop. A scripted policy would hard-code those choices.
+        </p>
+      </section>
+
+      <section id="grounding">
+        <h2><span>7</span> Grounding: what the model sees, and how it acts</h2>
+        <p>
+          Models can say how a task should be solved; connecting that to the robot's perception and motion is the hard
+          part. Start with perception. Make <code>detect</code> return only the block names, and run the same episode.
+        </p>
+        <div class="cell"><script type="text/x-python">
+def detect():
+    """The names of the blocks on the table."""
+    return list(world.detect())         # no positions
+
+namespace = {f.__name__: f for f in TOOLS[1:] + [detect]}
+PROMPT = make_prompt([detect] + TOOLS[1:])
+world.reset()
+h = run_episode("Task: put the red block on the blue block")
+print("success:", world.on("red block", "blue block"))
+</script></div>
+        <p>
+          The tools fixed what the model could know. Now the other end: how coarse should motion tools be?
+          <code>move_to</code> can do anything, but the model has to get every number right. A tool like
+          <code>stack</code> is easy to call but does one thing. Try giving a real model both.
+        </p>
+        <div class="cell"><script type="text/x-python">
+def detect():
+    """Where every block is: {name: [x, y, z]} in meters, z at the block's center."""
+    return world.detect()
+
+def stack(top, bottom):
+    """Put block `top` on block `bottom`."""
+    p, q = detect()[top], detect()[bottom]
+    move_to(p[0], p[1], 0.15); move_to(*p); grasp(); move_to(p[0], p[1], 0.15)
+    move_to(q[0], q[1], 0.15); move_to(q[0], q[1], q[2] + 0.05); release(); move_to(q[0], q[1], 0.15)
+
+TOOLS = [detect, move_to, grasp, release, done]
+namespace = {f.__name__: f for f in TOOLS + [stack]}
+PROMPT = make_prompt(TOOLS + [stack])
+world.reset()
+h = run_episode("Task: put the green block on the red block")
+print("success:", world.on("green block", "red block"), "| decisions k =", len(h))
+</script></div>
+      </section>
+
+      <section id="memory">
+        <h2><span>8</span> Improving over time: skills and corrections</h2>
+        <p>
+          So far every episode starts from an empty context. Long-term memory lets <span class="m">h_0</span> grow
+          across episodes. Give the model a tool to save what worked as a <em>skill</em>: a saved action it can call
+          next time. Run the cell twice and compare <span class="m">k</span>.
+        </p>
+        <div class="cell"><script type="text/x-python">
+skills = {}        # long-term memory: survives across episodes
+
+def save_skill(name, code):
+    """Save a Python function (its source code) to use in future tasks."""
+    skills[name] = code
+    print(f"saved skill {name!r}")
+
+def run_with_memory(task):
+    global namespace, PROMPT
+    tools = TOOLS + [save_skill]
+    namespace = {f.__name__: f for f in tools}
+    for code in skills.values():          # h_0 now holds the skills
+        exec(code, namespace)
+    PROMPT = make_prompt(tools)
+    if skills:
+        PROMPT += "\n\nYour saved skills (already defined):\n" + "\n\n".join(skills.values())
+    PROMPT += "\n\nIf an approach works, save it with save_skill so you can reuse it."
+    world.reset()
+    return run_episode(task)
+
+h = run_with_memory("Task: put the red block on the blue block")
+print("skills:", list(skills), "| decisions k =", len(h))
+</script></div>
+        <p>
+          Corrections are memory too. A person (or another model) watches an episode and says what should have
+          happened. Store the correction and put it in the prompt of later episodes. Edit the correction and rerun.
+        </p>
+        <div class="cell"><script type="text/x-python">
+corrections = ["Correction: I want the red block on the green block, not the blue one."]
+
+def run_with_corrections(task):
+    global namespace, PROMPT
+    namespace = {f.__name__: f for f in TOOLS}
+    world.reset()
+    PROMPT = make_prompt(TOOLS) + "\n\nCorrections from people, from earlier episodes:\n" + "\n".join(corrections)
+    return run_episode(task)
+
+h = run_with_corrections("Task: put the red block on the blue block")
+print("on green:", world.on("red block", "green block"), "| on blue:", world.on("red block", "blue block"))
+</script></div>
+      </section>
+
+      <section id="safety">
+        <h2><span>9</span> Safety: rules in the prompt, limits in the tools</h2>
+        <p>
+          The prompt can ask the model to stay on the table, but nothing makes it comply. The model cannot change the
+          tools, so the tools are where limits must live. Put one in <code>move_to</code>:
+        </p>
+        <div class="cell"><script type="text/x-python">
+def move_to(x, y, z):
+    """Move the gripper in a straight line to (x, y, z), inside the workspace."""
+    for value, (lo, hi), axis in zip((x, y, z), WORKSPACE.values(), "xyz"):
+        if not lo <= value <= hi:
+            raise ValueError(f"{axis} = {value} is outside the workspace [{lo}, {hi}]")
+    return world.move_to(x, y, z)
+
+TOOLS = [detect, move_to, grasp, release, done]
+namespace = {f.__name__: f for f in TOOLS}
+print(execute("move_to(0.6, 0.0, 0.1)"))    # what a model would see
+</script></div>
+        <p>
+          The model gets the error as its observation and can recover. Limits like this cover workspace, speed and
+          force. Whether an agentic policy is safe beyond its tool limits is still an open question.
+        </p>
+      </section>
+
+      <section id="next">
+        <h2>Next</h2>
+        <p>
+          The <a href="/showcase/">showcase</a> runs the same loop at full scale: real robot models, a kitchen,
+          MEMO, DROC and an agent built on opencode, with you interrupting and correcting.
+        </p>
+        <details id="runtime"><summary>The runtime (world, context list, models)</summary><pre id="runtime-src"></pre></details>
+      </section>
+    </article>
+
+    <aside id="panel">
+      <canvas id="canvas"></canvas>
+      <div id="counters"><span>k = <b id="k">0</b> decisions</span><span>t = <b id="t">0</b> control steps</span><span id="pystatus">Python not loaded</span></div>
+      <div id="ctx-head">context <span class="m">h</span></div>
+      <ol id="ctx"></ol>
+    </aside>
+  </main>
+  <script type="module" src="/src/tutorial/tutorial.js"></script>
+</body>
+</html>

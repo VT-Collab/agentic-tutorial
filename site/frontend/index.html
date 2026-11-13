@@ -3,53 +3,40 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Agentic Policies Playground</title>
-  <link rel="stylesheet" href="/src/style.css" />
+  <title>Agentic Policies</title>
+  <link rel="stylesheet" href="/src/home.css" />
 </head>
 <body>
   <main>
-    <section id="view">
-      <canvas id="canvas"></canvas>
-      <div id="status"></div>
-      <button id="interrupt" hidden>Stop &amp; correct</button>
-      <div id="relations"></div>
-      <div id="toast" hidden></div>
-      <div id="queue" hidden></div>
-    </section>
-    <aside>
-      <h1>Agentic Policies</h1>
-      <div class="row">
-        <label>Robot <select id="embodiment"></select></label>
-        <label>Scene <select id="scene"></select></label>
-      </div>
-      <div class="row">
-        <label>Method <select id="policy"></select></label>
-        <label>Model <select id="model"></select></label>
-      </div>
-      <p id="blurb"></p>
-      <form id="task-form">
-        <input id="task" placeholder="put the red cube on the blue cube" autocomplete="off" />
-        <button>Run</button>
-      </form>
-      <div id="review" hidden>
-        <div id="review-text"></div>
-        <div id="review-bar"><div></div></div>
-        <form id="review-form">
-          <input id="correction" placeholder="Correction (empty = approve)" autocomplete="off" />
-          <button>Send</button>
-        </form>
-      </div>
-      <ol id="plan" hidden></ol>
-      <div id="log"></div>
-      <form id="say-form">
-        <input id="say" placeholder="Say something to the robot" autocomplete="off" />
-      </form>
-      <details id="memory-box">
-        <summary>Memory <button id="forget" type="button">clear</button></summary>
-        <ul id="memory"></ul>
-      </details>
-    </aside>
+    <h1>Agentic Policies</h1>
+    <p class="lede">
+      An off-the-shelf language model plus a harness that connects it to a robot. The model acts in a closed loop:
+      it decides what to sense or how to move, sees the result, and decides again. No robot data, no training.
+    </p>
+    <svg class="loop" viewBox="0 0 640 190" role="img" aria-label="The loop: the model writes an action, the robot's tools run it, the observation returns to the model's context">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f09100"/></marker></defs>
+      <rect x="20" y="55" width="170" height="80" rx="12" class="node"/>
+      <text x="105" y="90" class="t">model π</text><text x="105" y="114" class="s">reads τ, ρ, h</text>
+      <rect x="450" y="55" width="170" height="80" rx="12" class="node"/>
+      <text x="535" y="90" class="t">tools 𝒯</text><text x="535" y="114" class="s">sense · move · remember</text>
+      <path d="M190,72 C300,30 340,30 450,72" class="edge" marker-end="url(#arr)"/>
+      <text x="320" y="22" class="e">action aₖ (code)</text>
+      <path d="M450,118 C340,160 300,160 190,118" class="edge" marker-end="url(#arr)"/>
+      <text x="320" y="182" class="e">observation oₖ₊₁ → context h</text>
+    </svg>
+    <div class="cards">
+      <a class="card" href="/tutorial/">
+        <h2>Tutorial</h2>
+        <p>Build an agentic policy from scratch in your browser, one small cell at a time.</p>
+        <span>Start →</span>
+      </a>
+      <a class="card" href="/showcase/">
+        <h2>Showcase</h2>
+        <p>Watch TrajGen, MEMO, DROC and MEMO-agentic on arms, a humanoid and a kitchen. Interrupt and correct them.</p>
+        <span>Open →</span>
+      </a>
+    </div>
+    <footer>VT Collab</footer>
   </main>
-  <script type="module" src="/src/main.js"></script>
 </body>
 </html>

@@ -15,7 +15,7 @@ backend (FastAPI)  ── one worker *process* per visitor, capped by MAX_SESSIO
    ▼
 LLM_BASE_URL (OpenAI-compatible)
    dev:  mock (no model) | ollama | llama-server on the laptop
-   prod: litellm gateway ─► gpt-oss on VT ARC (vLLM, reverse SSH tunnel to the VPS)
+   both: llm-relay container (holds the key) ─► VT ARC hosted API (gpt-oss-120b, DeepSeek-V4.1-Flash)
                          └► fallback hosted gpt-oss (OpenRouter/Groq) when the ARC job is down
 ```
 
@@ -36,6 +36,15 @@ LLM_BASE_URL (OpenAI-compatible)
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
 ## Phases
+
+### Site structure (2026-11-13)
+- [x] `/` home (two cards + loop diagram), `/showcase` (the playground), `/tutorial` (notebook). Vite multi-page.
+- [x] Tutorial: cells run Python in the browser (Pyodide 0.26.4 from jsDelivr, in a worker); toy table world
+      (`site/frontend/src/tutorial/nano.py`); chapters follow the paper (tools, Exec, context, prompt, model, loop,
+      grounding, skills, corrections, safety). Offline `scripted_model` or real models via `/api/tutorial/chat`
+      (key stays on the server, 60 calls / 10 min per client). Tested headless: scripted and gpt-oss both solve it.
+- [ ] Advisor review of tutorial wording vs the paper; the paper's example boxes can reuse these cells
+- [ ] Self-host Pyodide instead of jsDelivr if the site must work without third-party CDNs
 
 ### 1. Local skeleton (this commit)
 - [x] Plan
@@ -59,7 +68,7 @@ Notes
   mirrored-other-arm seeds. pybullet's null-space IK is only used for Panda and iiwa.
 - Top grasps try yaw and yaw+180 deg (same grasp for a parallel gripper); Piper's wrist limits need it.
 - G1 hand and wrist links don't collide; grasps attach objects directly.
-- `site/deploy/` (prod compose, Caddy, litellm, ARC sbatch) are drafts, not yet run.
+- `site/deploy/` (prod compose, Caddy, ARC sbatch) are drafts, not yet run.
 
 ### 2. Methods
 - [x] DROC (arXiv 2311.10678): planner, CaP skill code, correction handler (context a/b/c -> high/low ->
@@ -86,8 +95,12 @@ Notes
 - [x] Visualizations: plan checklist (opencode todos), motion-target markers (all methods), highlighted objects
       + met/not-met chips for `expect`, relation chips over the view, rollback toast, simulate() ghost replay
 - [ ] Ben: look at the visualizations in the browser (marker size, ghost color, chip placement)
-- [ ] Prod: LLM code runs in the worker, whose env holds LLM_API_KEY in dev. In prod the backend only holds the
-      gateway key (litellm holds ARC's); still, a sandbox escape could spend it. Keep per-session budgets.
+- [x] Sandbox hardening (2026-11-13): model code is AST-checked before exec (no `_` attributes, no dunder names,
+      no file/ctypes/format attributes), numpy is a numeric-only stand-in, builtins whitelisted. Regression tests
+      in `site/backend/tests/test_sandbox.py`. Earlier version leaked the key via a dunder walk; fixed.
+- [x] Tutorial endpoint: rate limit keyed on the proxy-appended client address (not the forgeable first
+      X-Forwarded-For entry), plus a site-wide daily cap. Tutorial Python runs in the visitor's browser only.
+- [ ] Optional next layer: run model code in a separate process (seccomp, no fds) that talks to the sim over a pipe
 - [x] Skillbook retrieval without MiniLM: `app/memory.py`, action/context word lists, MEMO's 0.75/0.25 weights
 - [x] MEMO follows `nesy-tutorial/related/memo/main.py`: phases 1-4, prompts ported (`prompts/memo_*.md`),
       MEMO keys (subtask + object types), feedback/GENERAL/TEMPLATE retrieval. Deviations in `policies/memo.py`.
@@ -133,13 +146,14 @@ Notes
 - [x] ARC key goes in `site/.env` (gitignored)
 - [ ] Public site: ARC terms forbid sharing keys. Ask ARC (help ticket) whether a project/service key may back a
       public demo, and what rate limits apply. Until then the public site runs mock only or a per-visitor key.
-- [ ] litellm gateway (`site/deploy/litellm.yaml`) holds the key in prod; add per-session budgets
+- [x] Key isolation: only the `llm-relay` container holds the ARC key (dev and prod). The backend, which runs
+      model-written code, has just RELAY_TOKEN. (Replaced the litellm gateway, whose master key the backend held.)
 - [ ] Self-hosted fallback if needed: vLLM job on ARC (`site/deploy/arc_gptoss.sbatch`, same pattern as nesy's
       `scripts/arc/serve_and_run.sbatch`, models in `/common/data/models`) behind a reverse tunnel
 - [ ] Prompt the DeepSeek runs with the image in mind (methods currently treat it as extra context)
 
 ### 5. Deploy (IONOS VPS)
-- [ ] `site/docker-compose.prod.yml`: caddy (TLS), built frontend, backend, gateway
+- [ ] `site/docker-compose.prod.yml`: caddy (TLS), built frontend, backend, llm-relay (not yet run on a VPS)
 - [ ] Session cap sized to the VPS (approx. 1 core per active session)
 - [ ] Logging of episodes (opt-in) for the paper: events.jsonl per run
 - [ ] CI: build images + run backend tests on push
