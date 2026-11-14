@@ -3,9 +3,10 @@
     python scripts/vendor_ycb.py path/to/ycb_urdfs/ycb_assets
 
 Per object: model.glb (textured, for the browser), collision.obj (convex parts, for physics),
-visual.obj + .mtl + texture.png (for the simulator's own camera). Texture downscaled to 512 px.
+visual.obj + .mtl + texture.png (for the simulator's own camera). Meshes are simplified to ~4k faces
+with gltfpack, which keeps texture seams intact; texture downscaled to 512 px JPEG.
 YCB object set: https://www.ycbbenchmarks.com (CC BY 4.0).
-Needs: pip install trimesh pillow scipy fast-simplification
+Needs: pip install trimesh pillow; node (runs npx gltfpack@0.21.0).
 """
 
 import shutil
@@ -13,14 +14,13 @@ import sys
 from pathlib import Path
 
 import io
+import subprocess
+import tempfile
 
-import fast_simplification
-import numpy as np
 import trimesh
 from PIL import Image
-from scipy.spatial import cKDTree
 
-FACES = 4000
+KEEP = 0.25      # gltfpack -si: fraction of triangles kept (16k -> 4k)
 
 OUT = Path(__file__).resolve().parent.parent / "assets" / "objects" / "ycb"
 OBJECTS = {
@@ -45,16 +45,18 @@ def main():
         tex.thumbnail((512, 512))
         tex.save(out / "texture.png", optimize=True)
         mesh = trimesh.load(src / "textured.obj", force="mesh", process=False)
-        uv = np.asarray(mesh.visual.uv)
-        if len(mesh.faces) > FACES:   # decimate; each new vertex takes the UV of the nearest original vertex
-            v, f = fast_simplification.simplify(mesh.vertices, mesh.faces, target_reduction=1 - FACES / len(mesh.faces))
-            uv = uv[cKDTree(mesh.vertices).query(v)[1]]
-            mesh = trimesh.Trimesh(v, f, process=False)
         buf = io.BytesIO()
         tex.save(buf, format="JPEG", quality=82)
         jpeg = Image.open(io.BytesIO(buf.getvalue()))     # keeps format=JPEG, so the GLB embeds a JPEG
-        mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=trimesh.visual.material.SimpleMaterial(image=jpeg))
-        mesh.export(out / "model.glb")
+        # glTF defaults to fully metallic; scans are dielectric with their color in the texture
+        mesh.visual = trimesh.visual.TextureVisuals(uv=mesh.visual.uv, material=trimesh.visual.material.PBRMaterial(
+            baseColorTexture=jpeg, baseColorFactor=[255, 255, 255, 255], metallicFactor=0.0, roughnessFactor=0.6))
+        with tempfile.TemporaryDirectory() as tmp:
+            mesh.export(f"{tmp}/full.glb")
+            subprocess.run(["npx", "-y", "gltfpack@0.21.0", "-i", f"{tmp}/full.glb", "-o", str(out / "model.glb"),
+                            "-si", str(KEEP), "-noq"], check=True, capture_output=True)
+        mesh = trimesh.load(out / "model.glb", force="mesh", process=False)
+        uv = mesh.visual.uv
         shutil.copy(src / "textured_vhacd.obj", out / "collision.obj")
         # simulator copy: same decimated geometry, small texture
         lines = ["mtllib visual.mtl", "usemtl material_0"]

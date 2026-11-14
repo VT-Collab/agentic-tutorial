@@ -80,11 +80,18 @@ def side_door(width, z0, z1, hinge_left=True, color=WHITE, handle_z=None, parent
     ], ("revolute", -s, (-1.9, 0.0) if s > 0 else (0.0, 1.9))
 
 
+FRIDGE = [0.85, 0.86, 0.87, 1]
+FLOOR = [0.8, 0.78, 0.74, 1]
+
+
 def build(w) -> None:
     """Create the kitchen in world w (registers furniture, units, objects)."""
     p = w.p
+    for rgba, material in ((STEEL, "steel"), (FRIDGE, "steel"), (GLASS, "glass"), (GRANITE, "granite"),
+                           (DARK, "plastic"), (WHITE, "paint"), (WOOD, "wood"), (FLOOR, "tile")):
+        w.materials[tuple(round(c, 2) for c in rgba)] = material
     # room
-    w.add_static("floor", *box(p, (2.6, 2.6, 0.01), [0.8, 0.78, 0.74, 1]), pos=(0, 0, -0.01), kind="floor", obstacle=False)
+    w.add_static("floor", *box(p, (2.6, 2.6, 0.01), FLOOR), pos=(0, 0, -0.01), kind="floor", obstacle=False)
 
     # counter run: oven [-1.3,-0.7], drawers [-0.7,-0.2], cabinet [-0.2,0.4], plain [0.4,1.05]
     carcass_h = COUNTER_H - 0.04
@@ -143,8 +150,8 @@ def build(w) -> None:
 
     # fridge, door hinged on its left (+y) edge
     fr_w, fr_h = 0.65, 1.8
-    base, parts = carcass(fr_w, fr_h, shelf=0.9, color=[0.85, 0.86, 0.87, 1])
-    door, (kind, sign, lim) = side_door(fr_w, 0.1, fr_h - 0.02, hinge_left=True, color=[0.85, 0.86, 0.87, 1], handle_z=0.95)
+    base, parts = carcass(fr_w, fr_h, shelf=0.9, color=FRIDGE)
+    door, (kind, sign, lim) = side_door(fr_w, 0.1, fr_h - 0.02, hinge_left=True, color=FRIDGE, handle_z=0.95)
     door[1]["half"] = (0.01, 0.01, 0.25)
     body, links = assemble(p, (FRONT, 1.45, 0), base, parts + door)
     w.add_unit("fridge", body, links["door"], links["door_handle"], kind, open_sign=sign, limits=lim, friction=2.0)
@@ -156,35 +163,35 @@ def build(w) -> None:
         return {"name": name, "shape": "ycb", "model": name.replace(" ", "_"), "pos": [x, y, z], "mass": mass,
                 "yaw": yaw, "kind": kind}
 
-    F = FRONT
+    F = FRONT     # masses below: kg, approximately the YCB published values
     for spec in [
         # island
-        ycb("bowl", -0.2, 0.17, COUNTER_H, 0.3, kind="container"),
-        ycb("plate", -0.17, -0.22, COUNTER_H, 0.3, kind="container"),
-        ycb("apple", -0.27, 0.38, COUNTER_H, 0.15),
-        ycb("banana", -0.26, -0.01, COUNTER_H, 0.12, yaw=0.0),
-        ycb("mug", -0.05, 0.35, COUNTER_H, 0.2),
+        ycb("bowl", -0.2, 0.17, COUNTER_H, 0.147, kind="container"),
+        ycb("plate", -0.17, -0.22, COUNTER_H, 0.279, kind="container"),
+        ycb("apple", -0.27, 0.38, COUNTER_H, 0.068),
+        ycb("banana", -0.26, -0.01, COUNTER_H, 0.066, yaw=0.0),
+        ycb("mug", -0.05, 0.35, COUNTER_H, 0.118),
         # counter
-        ycb("coffee can", F + 0.18, -0.3, COUNTER_H, 0.4),
-        ycb("cracker box", F + 0.4, -1.12, COUNTER_H, 0.3, yaw=1.57),
-        ycb("sugar box", F + 0.4, -0.88, COUNTER_H, 0.3, yaw=1.57),
-        ycb("sponge", F + 0.18, 0.15, COUNTER_H, 0.05),
-        ycb("pitcher", F + 0.35, 0.2, COUNTER_H, 0.3),
+        ycb("coffee can", F + 0.18, -0.3, COUNTER_H, 0.414),
+        ycb("cracker box", F + 0.4, -1.12, COUNTER_H, 0.411, yaw=1.57),
+        ycb("sugar box", F + 0.4, -0.88, COUNTER_H, 0.514, yaw=1.57),
+        ycb("sponge", F + 0.18, 0.15, COUNTER_H, 0.0062),
+        ycb("pitcher", F + 0.35, 0.2, COUNTER_H, 0.178),
         # top drawer
-        ycb("spoon", F + 0.25, -0.53, 0.632, 0.05),
-        ycb("fork", F + 0.25, -0.45, 0.632, 0.05),
-        ycb("knife", F + 0.25, -0.37, 0.632, 0.05),
+        ycb("spoon", F + 0.25, -0.53, 0.632, 0.03),
+        ycb("fork", F + 0.25, -0.45, 0.632, 0.034),
+        ycb("knife", F + 0.25, -0.37, 0.632, 0.031),
         # cabinet: shelf and floor
-        ycb("soup can", F + 0.2, 0.0, 0.465, 0.35),
-        ycb("tuna can", F + 0.2, 0.2, 0.465, 0.2),
-        ycb("gelatin box", F + 0.22, 0.0, 0.1, 0.1),
-        ycb("pudding box", F + 0.22, 0.22, 0.1, 0.15),
+        ycb("soup can", F + 0.2, 0.0, 0.465, 0.349),
+        ycb("tuna can", F + 0.2, 0.2, 0.465, 0.171),
+        ycb("gelatin box", F + 0.22, 0.0, 0.1, 0.097),
+        ycb("pudding box", F + 0.22, 0.22, 0.1, 0.187),
         # fridge: shelf and floor
-        ycb("mustard bottle", F + 0.22, 1.3, 0.91, 0.4),
-        ycb("lemon", F + 0.2, 1.5, 0.91, 0.1),
-        ycb("orange", F + 0.35, 1.58, 0.91, 0.15),
-        ycb("pear", F + 0.4, 1.3, 0.91, 0.15),
-        ycb("peach", F + 0.22, 1.35, 0.1, 0.12),
-        ycb("strawberry", F + 0.25, 1.55, 0.1, 0.03),
+        ycb("mustard bottle", F + 0.22, 1.3, 0.91, 0.603),
+        ycb("lemon", F + 0.2, 1.5, 0.91, 0.029),
+        ycb("orange", F + 0.35, 1.58, 0.91, 0.047),
+        ycb("pear", F + 0.4, 1.3, 0.91, 0.049),
+        ycb("peach", F + 0.22, 1.35, 0.1, 0.033),
+        ycb("strawberry", F + 0.25, 1.55, 0.1, 0.018),
     ]:
         w.add_object(spec)

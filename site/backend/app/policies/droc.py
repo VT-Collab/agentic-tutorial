@@ -21,6 +21,8 @@ import re
 import numpy as np
 
 from ..errors import Interrupted
+from ..memory import ids_of
+from ..memory import notes as memory_notes
 from .base import Context, Policy, prompt, strip_fences
 
 
@@ -51,7 +53,12 @@ class Droc(Policy):
         self.kb, self.ctx, self.task = kb, ctx, task
         self.states: dict[str, str] = {}
         related = self.related_tasks()
-        constraints = list(dict.fromkeys(kb["shared"] + [c for t in related for c in kb["tasks"][t]["constraints"]]))
+        notes = [e["value"] for e in memory_notes(ctx.memory)]          # what people wrote always applies
+        constraints = list(dict.fromkeys(notes + kb["shared"] + [c for t in related for c in kb["tasks"][t]["constraints"]]))
+        used = [f"droc:{t}:{j}" for t in related for j in range(len(kb["tasks"][t]["constraints"]))]
+        used += ids_of(ctx.memory, memory_notes(ctx.memory))
+        if used:
+            ctx.emit_memory(used=used)
         if constraints:
             ctx.log("memory", "Constraints:\n" + "\n".join(f"- {c}" for c in constraints))
         plan = self.plan(constraints)
@@ -158,8 +165,7 @@ class Droc(Policy):
                 record["code"] = data.get("code") or record["code"]
                 self.states.update({str(k): str(v) for k, v in (data.get("object_state") or {}).items()})
         entry["skills"][skill] = record
-        self.ctx.emit({"type": "memory", "skillbook": [{"value": f"{t}: {c}"} for t, e in self.kb["tasks"].items()
-                                                      for c in e["constraints"]] + [{"value": s} for s in self.kb["shared"]]})
+        self.ctx.emit_memory()
 
     def visual(self, name: str) -> list[float]:
         """Stand-in for a visual embedding: the object's color and size."""

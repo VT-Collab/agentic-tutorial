@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import os
 import queue
 import resource
+import time
 import traceback
 
+from . import memory as mem
 from .errors import Interrupted, Stopped
 from .human import Human
 from .llm.client import available_models, make_llm
@@ -38,6 +42,20 @@ def worker_main(inbox, out, interrupt, stop, init: dict) -> None:
     memory: dict = {}
     world = human = None
 
+    def memory_message(m: dict) -> bool:
+        """Edits from the memory panel. Returns True if m was one."""
+        kind = m.get("type")
+        if kind == "memory_add":
+            mem.add_note(memory, m.get("text", ""))
+        elif kind == "memory_edit":
+            mem.edit(memory, str(m.get("id", "")), m.get("text", ""))
+        elif kind == "memory_delete":
+            mem.edit(memory, str(m.get("id", "")), None)
+        else:
+            return False
+        emit({"type": "memory", "entries": mem.view(memory)})
+        return True
+
     def build(emb: str, scene: str):
         nonlocal world, human
         if world:
@@ -47,8 +65,9 @@ def worker_main(inbox, out, interrupt, stop, init: dict) -> None:
         if emb not in embodiments_for(scene):     # e.g. a fixed arm picked with the kitchen
             emb = embodiments_for(scene)[0]
         world = World(emb, scene, publish=emit, on_step=on_step, speed=float(init.get("speed", 1.0)))
-        human = Human(world, inbox, emit)
+        human = Human(world, inbox, emit, side=memory_message)
         emit(world.scene_msg())
+        emit({"type": "memory", "entries": mem.view(memory)})
         emit({"type": "status", "state": "idle"})
 
     build(init.get("embodiment", "panda"), init.get("scene", "cubes"))
@@ -70,7 +89,9 @@ def worker_main(inbox, out, interrupt, stop, init: dict) -> None:
         elif kind == "forget":
             cleanup_session(memory)
             memory.clear()
-            emit({"type": "memory", "skillbook": []})
+            emit({"type": "memory", "entries": []})
+        elif memory_message(msg):
+            pass
         elif kind == "start":
             run_episode(msg, world, human, memory, emit)
         elif kind == "say":       # a correction while idle: keep it for the next task
@@ -78,6 +99,31 @@ def worker_main(inbox, out, interrupt, stop, init: dict) -> None:
     cleanup_session(memory)
     if world:
         world.close()
+
+
+RUNS_DIR = os.environ.get("RUNS_DIR", os.path.join(os.path.dirname(os.path.dirname(__file__)), "runs"))
+SESSION = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
+SKIP = {"frame", "ghost", "stream", "stream_start"}     # bulky; each reply's text is in stream_end
+
+
+def episode_log(emit, task: str, policy: str, model: str, world: World):
+    """Wrap emit so the episode is also written to runs/<session>/<time>-<policy>.jsonl (for debugging)."""
+    try:
+        os.makedirs(f"{RUNS_DIR}/{SESSION}", exist_ok=True)
+        f = open(f"{RUNS_DIR}/{SESSION}/{time.strftime('%H%M%S')}-{policy}.jsonl", "a")
+    except OSError:          # read-only deployments just don't log
+        return emit
+    t0 = time.monotonic()
+    f.write(json.dumps({"t": 0, "type": "start", "task": task, "policy": policy, "model": model,
+                        "embodiment": world.emb.name, "scene": world.scene_name}) + "\n")
+
+    def logged(msg):
+        if msg.get("type") not in SKIP:
+            rec = {k: v for k, v in msg.items() if k != "image"}
+            f.write(json.dumps({"t": round(time.monotonic() - t0, 2), **rec}, default=str) + "\n")
+            f.flush()
+        emit(msg)
+    return logged
 
 
 def run_episode(msg: dict, world: World, human: Human, memory: dict, emit) -> None:
@@ -88,6 +134,9 @@ def run_episode(msg: dict, world: World, human: Human, memory: dict, emit) -> No
         return
     model = msg.get("model") if msg.get("model") in available_models() else "mock"
     review_s = msg.get("review_s", 5)
+    base_emit = emit
+    emit = episode_log(emit, task, policy_cls.name, model, world)
+    human.emit = emit
     ctx = Context(world=world, robot=RobotAPI(world), human=human, llm=make_llm(model), emit=emit,
                   review_s=None if review_s in (None, 0) else float(review_s), memory=memory)
     label = f"{policy_cls.label}" + (f" with {model}" if policy_cls.uses_llm else "")
@@ -109,3 +158,5 @@ def run_episode(msg: dict, world: World, human: Human, memory: dict, emit) -> No
         ctx.log("error", f"{type(e).__name__}: {e}")
         traceback.print_exc()
         ctx.status("error", str(e)[:200])
+    finally:
+        human.emit = base_emit

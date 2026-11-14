@@ -60,6 +60,13 @@ class Context:
         self.emit({"type": "stream_end", "id": sid, "text": reply})
         return reply
 
+    def emit_memory(self, used: list[str] | None = None) -> None:
+        """Send the memory panel its entries; `used` flashes the ones just retrieved."""
+        from .. import memory as mem
+        self.emit({"type": "memory", "entries": mem.view(self.memory)})
+        if used:
+            self.emit({"type": "memory_used", "ids": used})
+
     def stream_start(self) -> str:
         """Live bubble on the site; the final text arrives with stream_end (so non-streaming models still show)."""
         self.memory["_streams"] = self.memory.get("_streams", 0) + 1
@@ -83,6 +90,7 @@ class Context:
         self.status("executing")
         self.log("code", code)
         out, err = run_code(code, ns)
+        self.emit({"type": "relations", "items": sorted(self.world.relations())})
         if out.strip():
             self.log("stdout", out.rstrip())
         if err:

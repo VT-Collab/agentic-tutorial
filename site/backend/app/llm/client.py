@@ -104,7 +104,8 @@ class MockLLM(LLM):
                     return f"PLACE({a}, {b})"
             return "DONE()"
         if mode == "feedback_json":
-            return json.dumps({task: corrections[-1]} if corrections else {})
+            said = re.findall(r"^CORRECTION: (.+)$", text, flags=re.M)
+            return json.dumps({task: said[-1]} if said else {})
         if mode == "template":
             return "def place(obj, target):\n    transfer(obj, target)"
         if mode == "decompose":
@@ -197,9 +198,9 @@ def move(name, target, arm):
     if robot.get_state()['mobile']:
         robot.go_to(name)
     o = robot.get_object(name)
-    x, y, z = o['position']
+    x, y, z = o['grasp_point']
     robot.move_to([x, y, z + 0.1], arm=arm)
-    robot.open_gripper(arm=arm); robot.top_grasp(o['yaw'], arm=arm)
+    robot.open_gripper(arm=arm); robot.top_grasp(o['grasp_yaw'], arm=arm)
     suction = robot.get_state(arm)['gripper'] == 'suction'
     robot.move_to([x, y, o['top_z'] if suction else z], arm=arm)
     if not robot.close_gripper(arm=arm):

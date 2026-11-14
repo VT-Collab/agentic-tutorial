@@ -77,7 +77,7 @@ class RobotTools:
         self.checkpoint = None
         self.corrections: list[str] = []
         self.reflections: list[str] = []
-        self.last_code = ""
+        self.code_log: list[str] = []      # successful code since begin_subtask: becomes the skill
         self.done = False
         self.book = ctx.memory.setdefault("skillbook", [])
 
@@ -140,7 +140,7 @@ class RobotTools:
     def t_begin_subtask(self, subtask: str):
         if self.checkpoint is not None and self.subtask:
             self.ctx.log("system", f"'{self.subtask}' was not finished; starting '{subtask}'.")
-        self.subtask, self.corrections, self.reflections = subtask, [], []
+        self.subtask, self.corrections, self.reflections, self.code_log = subtask, [], [], []
         self.checkpoint = self.ctx.world.checkpoint()
         self.ctx.status("subtask", subtask)
         self.ctx.emit({"type": "agent", "event": "subtask", "text": subtask})
@@ -180,7 +180,7 @@ class RobotTools:
             return (f"INTERRUPTED by the human. Correction: {fix}\n"
                     + ("The world was rolled back to the start of the subtask." if self.checkpoint else ""))
         if not err:
-            self.last_code = code
+            self.code_log.append(code)
         return self.report(before, out, err, expect or [], confidence)
 
     def t_reset_subtask(self):
@@ -190,8 +190,9 @@ class RobotTools:
         return "Rolled back to the start of the subtask.\n" + self.scene_text()
 
     def t_finish_subtask(self, summary: str, confidence: float | None = None):
-        if self.subtask is None:
-            return "ERROR: no subtask in progress; call begin_subtask first."
+        if self.subtask is None:   # the model skipped begin_subtask: still review and remember, but no rollback
+            self.subtask = summary.strip()[:60] or "subtask"
+            self.ctx.log("system", "finish_subtask without begin_subtask: no checkpoint to roll back to.")
         self.ctx.log("policy", f"{self.subtask}: {summary}")
         fix = self.ctx.human.review(self.subtask, self.ctx.review_s)
         if fix is None:
@@ -199,6 +200,8 @@ class RobotTools:
             done, self.subtask, self.checkpoint = self.subtask, None, None
             return f"Approved: {done}. Continue with the next subtask, or task_done."
         self.corrections.append(fix)
+        if self.checkpoint is None:
+            return f"CORRECTION from the human: {fix}\nThere was no begin_subtask, so nothing was rolled back. Fix it from here."
         self.rollback()
         return f"CORRECTION from the human: {fix}\nThe world was rolled back to the start of '{self.subtask}'. Retry with the correction."
 
@@ -240,6 +243,7 @@ class RobotTools:
 
     def rollback(self) -> None:
         self.ctx.world.restore(self.checkpoint)
+        self.code_log = []
         self.ctx.emit({"type": "agent", "event": "rollback", "text": self.subtask or ""})
         self.emit_relations()
 
@@ -248,10 +252,12 @@ class RobotTools:
 
     def curate(self):
         """MEMO phases 3/4: approved code becomes a skill; corrections become feedback via the curator model."""
-        if self.last_code:
-            self.book.append({"kind": "skill", "key": self.subtask, "value": f"skill for {self.subtask}", "code": self.last_code})
+        code = "\n\n".join(self.code_log)
+        if code:      # one skill per subtask: a newer approved version replaces the old one
+            self.book[:] = [e for e in self.book if not (e.get("kind") == "skill" and e.get("key") == self.subtask)]
+            self.book.append({"kind": "skill", "key": self.subtask, "value": f"skill for {self.subtask}", "code": code})
         if self.corrections:
-            content = prompt("memo_curate", task=self.subtask, code=self.last_code) + "".join(
+            content = prompt("memo_curate", task=self.subtask, code=code) + "".join(
                 f"\nCORRECTION: {c}" for c in self.corrections)
             lesson = self.ctx.llm.chat([{"role": "user", "content": content}]).strip()
             if lesson and lesson.upper() != "NONE":
@@ -259,10 +265,12 @@ class RobotTools:
                 self.ctx.log("memory", f"Saved: {lesson}")
         for r in self.reflections:     # self-reflections count only once a later attempt is approved
             self.book.append({"kind": "lesson", "key": self.subtask, "value": r})
-        self.ctx.emit({"type": "memory", "skillbook": self.book})
+        self.ctx.emit_memory()
 
     def memory_text(self, query: str, min_score: float = 0.5) -> str:
-        hits = memory.retrieve(self.book, query, k=4, min_score=min_score)
+        hits = memory.notes(self.ctx.memory) + memory.retrieve(self.book, query, k=4, min_score=min_score)
+        if hits:
+            self.ctx.emit_memory(used=memory.ids_of(self.ctx.memory, hits))
         lines = []
         for e in hits:
             i = self.book.index(e)
@@ -270,34 +278,14 @@ class RobotTools:
             if kind == "skill":
                 lines.append(f"- [skill id={i}] {e['key']} (load_skill({i}) for the code)")
             else:
-                lines.append(f"- [{kind}] {e['value']}")
+                lines.append(f"- [{'from a person' if kind == 'note' else kind}] {e['value']}")
         return "Memory:\n" + "\n".join(lines) if lines else ""
 
     def positions(self) -> dict:
         return {n: self.ctx.robot.get_object(n)["position"] for n in self.ctx.robot.objects()}
 
     def relations(self) -> set[str]:
-        w, r = self.ctx.world, self.ctx.robot
-        info = {n: r.get_object(n) for n in r.objects()}
-        rels = set()
-        for k, a in w.arms.items():
-            if a.attached:
-                rels.add(f"holding({k}, {a.attached[0]})")
-        held = {a.attached[0] for a in w.arms.values() if a.attached}
-        for n, o in info.items():
-            if n in held or o["container"]:
-                continue
-            bottom = o["position"][2] - o["dimensions"][2] / 2
-            for m, b in info.items():
-                if m == n:
-                    continue
-                dx, dy = abs(o["position"][0] - b["position"][0]), abs(o["position"][1] - b["position"][1])
-                if b["container"]:
-                    if dx < b["dimensions"][0] / 2 and dy < b["dimensions"][1] / 2 and bottom < b["top_z"]:
-                        rels.add(f"inside({n}, {m})")
-                elif dx < b["dimensions"][0] / 2 and dy < b["dimensions"][1] / 2 and abs(bottom - b["top_z"]) < 0.015:
-                    rels.add(f"on({n}, {m})")
-        return rels
+        return self.ctx.world.relations()
 
     def scene_text(self) -> str:
         r = self.ctx.robot

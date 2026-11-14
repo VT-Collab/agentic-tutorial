@@ -1,6 +1,7 @@
+dist/
 .env
 node_modules/
-dist/
-__pycache__/
 *.pyc
+__pycache__/
 .pytest_cache/
+runs/

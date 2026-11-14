@@ -41,6 +41,7 @@ class ArmState:
     finger_frac: float = 0.0              # 0 open, 1 closed
     attached: tuple[str, int] | None = None   # (object name, constraint id)
     ee_inertial_orn: tuple = (0, 0, 0, 1)
+    close_dir: tuple = (0.0, 1.0, 0.0)   # direction the fingers close along, in the ee frame
 
 
 class World:
@@ -65,6 +66,8 @@ class World:
         self.kinds: dict[str, str] = {}          # object | container | surface | furniture | articulated
         self.dims: dict[str, list[float]] = {}
         self.units: dict[str, dict] = {}         # articulated: joint link, handle link, type, open sign, limits
+        self.grasp_local: dict[str, list] = {}   # scanned objects: where the body is, relative to the box center
+        self.materials: dict[tuple, str] = {}    # rgba -> material hint for the browser (steel, glass, ...)
         self.body_names: dict[int, str] = {}     # for the browser: what each body is
         self.obstacles: list[int] = []           # static bodies the base must not drive into
         self.robots: list[int] = []
@@ -126,6 +129,7 @@ class World:
             p.createVisualShape(p.GEOM_BOX, halfExtents=[2, 2, 0.01], rgbaColor=[0.86, 0.85, 0.83, 1]),
             basePosition=[0, 0, e.floor_z - 0.01])
         self.body_names.update({self.table: "table", self.floor: "floor"})
+        self.materials[(0.86, 0.85, 0.83, 1.0)] = "tile"
 
     def _load_body(self, spec) -> int:
         p = self.p
@@ -179,6 +183,14 @@ class World:
         for j, o, _ in fingers:
             p.resetJointState(b, j, o)
         arm.ee_inertial_orn = p.getLinkState(b, ee)[3]
+        if len(fingers) >= 2:      # measure the finger closing direction once, in the ee frame
+            es = p.getLinkState(b, ee, computeForwardKinematics=True)
+            inv = p.invertTransform(es[4], es[5])
+            fa = p.multiplyTransforms(*inv, p.getLinkState(b, fingers[0][0])[4], [0, 0, 0, 1])[0]
+            fb = p.multiplyTransforms(*inv, p.getLinkState(b, fingers[-1][0])[4], [0, 0, 0, 1])[0]
+            d = np.subtract(fb, fa)
+            if np.linalg.norm(d) > 1e-6:
+                arm.close_dir = tuple(d / np.linalg.norm(d))
         for name in spec.ghost_links:
             p.setCollisionFilterGroupMask(b, info["links"][name], 0, 0)
         if spec.home is not None:
@@ -266,11 +278,21 @@ class World:
                     [0, 0, 0], orn, [center[0], center[1], 0.0], [0, 0, 0, 1])[0])),
                 baseOrientation=orn, baseInertialFramePosition=list(center))
             dims = [round(float(v), 3) for v in hi - lo]
+            # curved objects (a banana) don't occupy their box center: grasp the middle slice of the body
+            long_axis = int(np.argmax(hi[:2] - lo[:2]))
+            mid = (lo[long_axis] + hi[long_axis]) / 2
+            vis = _obj_vertices(f"{d}/visual.obj")
+            slab = vis[np.abs(vis[:, long_axis] - mid) < 0.01]
+            g = slab[:, :2].mean(0) if len(slab) else center[:2]
+            self.grasp_local[spec["name"]] = [float(g[0] - center[0]), float(g[1] - center[1]), 0.0]
         elif spec["shape"] == "bowl":
             body, dims = self._bowl(spec["radius"], spec["height"], rgba, [x, y, z])
         else:
             raise ValueError(f"unknown shape {spec['shape']}")
-        p.changeDynamics(body, -1, lateralFriction=1.0)
+        if not spec.get("static"):
+            # rubbery fingertips on plastic/cardboard; small rolling and spinning friction so round things settle
+            p.changeDynamics(body, -1, lateralFriction=0.8, spinningFriction=0.002, rollingFriction=0.0005,
+                             restitution=0.05)
         self.objects[spec["name"]] = body
         self.body_names[body] = spec["name"]
         self.dims[spec["name"]] = dims
@@ -312,6 +334,9 @@ class World:
                 if (b, link) in hidden:
                     continue
                 vis = {"geom": GEOM.get(geom, "box"), "pos": list(pos), "quat": list(orn), "rgba": list(rgba)}
+                material = self.materials.get(tuple(round(c, 2) for c in rgba))
+                if material and b not in self.robots:
+                    vis["material"] = material
                 if geom == pb.GEOM_MESH:
                     path = mesh.decode() if isinstance(mesh, bytes) else mesh
                     if path.startswith(DATA):
@@ -338,7 +363,7 @@ class World:
 
     def camera(self) -> dict:
         if self.kind == "kitchen":
-            return {"pos": [-2.4, -1.9, 2.2], "target": [0.6, 0.0, 0.7], "extent": 3.0}
+            return {"pos": [-3.0, -2.5, 2.5], "target": [0.15, 0.0, 0.55], "extent": 3.0}
         return {"pos": [0.9, -0.9, 0.75], "target": [0.0, 0.0, 0.1], "extent": 1.0}
 
     def scene_msg(self) -> dict:
@@ -416,6 +441,11 @@ class World:
         r, pch, y = arm.spec.down_rpy
         top = self.p.getQuaternionFromEuler([r, pch, y])
         return self.p.multiplyTransforms([0, 0, 0], self.p.getQuaternionFromEuler([0, 0, yaw]), [0, 0, 0], top)[1]
+
+    def ee_yaw(self, arm: ArmState, closing_yaw: float) -> float:
+        """The ee yaw (for down_quat) that makes the fingers close along world direction closing_yaw."""
+        d = self.p.multiplyTransforms([0, 0, 0], self.down_quat(arm, 0.0), arm.close_dir, [0, 0, 0, 1])[0]
+        return closing_yaw - math.atan2(d[1], d[0])
 
     def best_down_quat(self, arm: ArmState, pos, yaw: float = 0.0):
         """Top-grasp orientation at pos; a parallel gripper flipped 180 deg grips the same, so take the reachable one."""
@@ -568,14 +598,14 @@ class World:
         offset = 0.0
         if arm.spec.orient:   # a parallel gripper flipped 180 deg is the same grasp; keep one flip for the whole path
             p0 = [float(v) for v in points[0][:3]]
-            y0 = float(points[0][3]) if len(points[0]) > 3 else 0.0
+            y0 = self.ee_yaw(arm, float(points[0][3]) if len(points[0]) > 3 else 0.0)
             if self._ik(arm, p0, self.down_quat(arm, y0 + math.pi), full=True)[1] < self._ik(arm, p0, self.down_quat(arm, y0), full=True)[1]:
                 offset = math.pi
         cmd = np.array(self.joints(arm))
         goal = cmd
         for i, pt in enumerate(points):
             pos = [float(v) for v in pt[:3]]
-            yaw = float(pt[3]) if len(pt) > 3 else 0.0
+            yaw = self.ee_yaw(arm, float(pt[3]) if len(pt) > 3 else 0.0)   # rotation = finger closing direction
             quat = self.down_quat(arm, yaw + offset) if arm.spec.orient else None
             goal, err = self._ik(arm, pos, quat, seed=cmd, full=True)
             if err > 0.03:
@@ -621,35 +651,54 @@ class World:
         return best
 
     def grip(self, arm: ArmState, close: bool) -> str | None:
-        """Close: attach the object at the tool point. Open: release."""
+        """Close: parallel grippers squeeze and hold an object only if both fingers touch it; suction holds
+        what is under the cup; humanoid hands hold what is at the palm (assisted). Open: release."""
         if not close:
-            if arm.attached and arm.attached[0] in self.units:      # let go of a handle
-                self.p.removeConstraint(arm.attached[1])
-                arm.attached = None
             if arm.attached:
-                self.p.removeConstraint(arm.attached[1])
-                body = self.objects[arm.attached[0]]
-                # set it down gently and level instead of flinging it with the hand
-                pos, orn = self.p.getBasePositionAndOrientation(body)
-                yaw = self.p.getEulerFromQuaternion(orn)[2]
-                self.p.resetBasePositionAndOrientation(body, pos, self.p.getQuaternionFromEuler([0, 0, yaw]))
-                self.p.resetBaseVelocity(body, [0, 0, 0], [0, 0, 0])
-                self.p.changeDynamics(body, -1, angularDamping=0.04)
+                name, cid = arm.attached
+                self.p.removeConstraint(cid)
                 arm.attached = None
+                if name not in self.units and not arm.spec.orient:
+                    # a hand's point hold lets objects tilt; set them down level (assisted)
+                    body = self.objects[name]
+                    pos, orn = self.p.getBasePositionAndOrientation(body)
+                    yaw = self.p.getEulerFromQuaternion(orn)[2]
+                    self.p.resetBasePositionAndOrientation(body, pos, self.p.getQuaternionFromEuler([0, 0, yaw]))
+                    self.p.resetBaseVelocity(body, [0, 0, 0], [0, 0, 0])
+                    self.p.changeDynamics(body, -1, angularDamping=0.04)
             arm.finger_frac = 0.0
             self._drive(arm)
             self.idle(0.4)
             return None
         radius = 0.02 if arm.spec.gripper == "suction" else 0.035
         target = self.nearest_graspable(arm, radius)
-        if arm.fingers:
+        if arm.spec.gripper == "parallel" and arm.fingers and arm.spec.contact_grasp:
+            arm.finger_frac = 1.0               # squeeze; the fingers stop where they meet the object
+            self._drive(arm)
+            self.idle(0.3)
+            touching = False
+            for _ in range(8):              # let the fingers settle against the object
+                if target is None or self._fingers_touch(arm, target):
+                    touching = target is not None
+                    break
+                self.idle(0.1)
+            if not touching:
+                target = None
+        elif arm.fingers:
             width = 0.02 if target in self.units else min(self.dims[target][:2]) if target else 0.0
             arm.finger_frac = 1 - min(width / arm.spec.max_width, 1.0)
             self._drive(arm)
             self.idle(0.4)
         if target is not None and arm.attached is None:
-            self._attach(arm, target)
+            self._attach(arm, target, snap=not arm.spec.orient)
         return target
+
+    def _fingers_touch(self, arm: ArmState, name: str) -> bool:
+        """At least two finger links in contact with the object (or the handle)."""
+        body = self.objects[name]
+        fingers = {j for j, _, _ in arm.fingers}
+        touching = {c[3] for c in self.p.getContactPoints(bodyA=arm.body, bodyB=body) if c[3] in fingers}
+        return len(touching) >= 2
 
     def _attach(self, arm: ArmState, name: str, snap: bool = True) -> None:
         p, body = self.p, self.objects[name]
@@ -709,6 +758,10 @@ class World:
             "yaw": round(p.getEulerFromQuaternion(orn)[2], 3),
             "dimensions": [round(float(x), 3) for x in self.dims[name]],
             "top_z": round(float(aabb[1][2]), 3),
+            "grasp_point": [round(float(v), 3) for v in p.multiplyTransforms(pos, orn, self.grasp_local.get(name, [0, 0, 0]), [0, 0, 0, 1])[0]]
+            if name in self.grasp_local else [round(float(x), 3) for x in pos],
+            # world direction across the object's narrow side: pass to top_grasp(yaw)
+            "grasp_yaw": round(_wrap_half(p.getEulerFromQuaternion(orn)[2] + (0.0 if self.dims[name][0] <= self.dims[name][1] else math.pi / 2)), 3),
             "container": self.kinds.get(name) == "container",
             "kind": self.kinds.get(name, "object"),
         }
@@ -889,6 +942,26 @@ class World:
                     break
         return None if best is None else (float(best[1][0]), float(best[1][1]), float(best[2]))
 
+    def relations(self) -> set[str]:
+        """What is true now, from physics contacts: holding(arm, x), on(a, b), inside(a, b).
+        a is on b when they touch and the contact normal points up from b to a."""
+        p = self.p
+        p.performCollisionDetection()          # fresh contacts, e.g. right after a rollback
+        rels = {f"holding({k}, {a.attached[0]})" for k, a in self.arms.items() if a.attached}
+        held = {a.attached[0] for a in self.arms.values() if a.attached}
+        for name, body in self.objects.items():
+            if name in held or self.kinds.get(name) not in ("object", "container"):
+                continue
+            for c in p.getContactPoints(bodyA=body):
+                other = c[2]
+                support = self.body_names.get(other)
+                if other == body or other in self.robots or not support or c[7][2] < 0.6:
+                    continue
+                deep = self.kinds.get(support) == "articulated" or (
+                    self.kinds.get(support) == "container" and self.dims[support][2] >= 0.035)
+                rels.add(f"{'inside' if deep else 'on'}({name}, {support})")
+        return rels
+
     def checkpoint(self):
         return self.p.saveState(), {k: (a.attached[0] if a.attached else None, a.finger_frac)
                                     for k, a in self.arms.items()}, list(self.base_pose)
@@ -930,6 +1003,12 @@ class World:
             self.p.disconnect()
         except Exception:
             pass
+
+
+def _wrap_half(a: float) -> float:
+    """Angle in (-pi/2, pi/2]: a gripper closing along a or a + pi is the same grasp."""
+    a = (a + math.pi / 2) % math.pi - math.pi / 2
+    return a if a > -math.pi / 2 + 1e-9 else a + math.pi
 
 
 _VERTS: dict = {}

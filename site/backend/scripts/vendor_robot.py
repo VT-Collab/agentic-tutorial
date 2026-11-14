@@ -2,6 +2,7 @@
 
     python scripts/vendor_robot.py NAME path/to/robot.urdf [--package-root DIR] [--license FILE] [--faces 4000]
         [--detail torso=12000 --detail head=12000]   # larger budget for meshes whose name contains the key
+        [--add-collision tip]                        # links named like this, with no collision: use the visual mesh
 
 Needs: pip install trimesh fast-simplification (not part of the backend image).
 Mesh paths may be relative or package://<pkg>/...; package paths resolve against --package-root.
@@ -44,11 +45,20 @@ def main():
     ap.add_argument("--license", type=Path)
     ap.add_argument("--faces", type=int, default=4000)
     ap.add_argument("--detail", action="append", default=[], metavar="KEY=FACES")
+    ap.add_argument("--add-collision", action="append", default=[], metavar="LINK_SUBSTRING")
     a = ap.parse_args()
     detail = {k: int(v) for k, v in (d.split("=") for d in a.detail)}
     out = OUT / a.name
     (out / "meshes").mkdir(parents=True, exist_ok=True)
     tree = ET.parse(a.urdf)
+    for link in tree.getroot().iter("link"):   # e.g. fingertips shipped without collision geometry
+        if any(k in link.get("name", "") for k in a.add_collision) and link.find("collision") is None:
+            vis = link.find("visual")
+            if vis is not None:
+                col = ET.SubElement(link, "collision")
+                for child in vis:
+                    if child.tag in ("origin", "geometry"):
+                        col.append(ET.fromstring(ET.tostring(child)))
     done = {}
     for mesh in tree.iter("mesh"):
         src = resolve(mesh.get("filename"), a.urdf.parent.resolve(), a.package_root)

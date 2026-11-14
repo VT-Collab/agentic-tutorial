@@ -64,7 +64,7 @@ function handle(m) {
     case "queue": $("queue").hidden = false; $("queue").textContent = `In line: ${m.position}`; break;
     case "status": setStatus(m.state, m.detail); break;
     case "log": log(m.role, m.text, m.image); break;
-    case "episode": $("log").innerHTML = ""; $("plan").hidden = true; streams.clear(); break;
+    case "episode": $("log").innerHTML = ""; $("plan").hidden = true; streams.clear(); stick = true; $("latest").hidden = true; break;
     case "stream_start": streamStart(m.id); break;
     case "stream": streamDelta(m.id, m.kind, m.delta); break;
     case "stream_end": streamEnd(m.id, m.text); break;
@@ -83,7 +83,8 @@ function handle(m) {
     case "review": showReview(m.subject, m.timeout_s); break;
     case "ask": showReview(m.question, null); break;
     case "review_end": hideReview(); break;
-    case "memory": showMemory(m.skillbook); break;
+    case "memory": showMemory(m.entries || []); break;
+    case "memory_used": flashMemory(m.ids); break;
   }
 }
 
@@ -104,8 +105,30 @@ function log(role, text, image) {
     const img = new Image();
     img.src = image;
     div.append(img);
-  } else div.append(document.createTextNode(text));
+  } else {
+    const body = document.createElement("div");
+    body.className = "body";
+    body.textContent = text;
+    div.append(body);
+    clamp(div, body);
+  }
   appendToLog(div);
+}
+
+// long code, output and replies fold to a few lines; click to see all
+const CLAMP_LINES = 12;
+function clamp(div, body) {
+  const lines = body.textContent.split("\n").length;
+  if (lines <= CLAMP_LINES + 2 && body.textContent.length < 1200) return;
+  div.classList.add("clamped");
+  const more = document.createElement("button");
+  more.className = "more";
+  more.textContent = `show all (${lines} lines)`;
+  more.onclick = () => {
+    const open = div.classList.toggle("clamped");
+    more.textContent = open ? `show all (${lines} lines)` : "show less";
+  };
+  div.append(more);
 }
 
 // live model output: thinking folds away, text shows as it streams
@@ -113,7 +136,10 @@ const streams = new Map();
 function streamStart(id) {
   const div = document.createElement("div");
   div.className = "msg llm live";
-  div.innerHTML = '<span class="who">model</span><details class="thinking" hidden><summary>thinking</summary><div></div></details><div class="text"></div>';
+  div.innerHTML = '<span class="who">model</span><details class="thinking" hidden><summary>thinking</summary><div></div></details><div class="text body"></div>';
+  // the thinking box follows its text until the reader scrolls up inside it
+  const think = div.querySelector(".thinking div");
+  think.addEventListener("scroll", () => { think.dataset.follow = think.scrollHeight - think.scrollTop - think.clientHeight < 24 ? "1" : "0"; });
   appendToLog(div);
   streams.set(id, div);
 }
@@ -124,7 +150,9 @@ function streamDelta(id, kind, delta) {
     const d = div.querySelector(".thinking");
     d.hidden = false;
     if (!d.dataset.touched) d.open = true;
-    d.querySelector("div").textContent += delta;
+    const box = d.querySelector("div");
+    box.textContent += delta;
+    if (box.dataset.follow !== "0") box.scrollTop = box.scrollHeight;
   } else {
     const d = div.querySelector(".thinking");
     if (!d.dataset.touched) d.open = false;
@@ -138,7 +166,11 @@ function streamEnd(id, text) {
   div.classList.remove("live");
   const t = div.querySelector(".text");
   if (!t.textContent && text) t.textContent = text;   // non-streaming models
-  if (!t.textContent && div.querySelector(".thinking").hidden) div.remove();
+  if (!t.textContent && div.querySelector(".thinking").hidden) { div.remove(); return; }
+  const d = div.querySelector(".thinking");
+  if (!d.dataset.touched) d.open = false;
+  clamp(div, t);
+  keepScrolled();
 }
 document.addEventListener("toggle", (e) => { if (e.target.classList?.contains("thinking")) e.target.dataset.touched = 1; }, true);
 
@@ -197,15 +229,24 @@ function toast(text) {
   toastTimer = setTimeout(() => (t.hidden = true), 1800);
 }
 
-function appendToLog(el) {
+// the log follows new output until the reader scrolls up; then "Latest" brings them back
+let stick = true;
+$("log").addEventListener("scroll", () => {
   const box = $("log");
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  box.append(el);
-  if (atBottom) box.scrollTop = box.scrollHeight;
+  stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  if (stick) $("latest").hidden = true;
+});
+$("latest").onclick = () => { stick = true; keepScrolled(); $("latest").hidden = true; };
+// the review box, plan and memory edits change the log's height; stay pinned through that
+new ResizeObserver(() => { if (stick) $("log").scrollTop = $("log").scrollHeight; }).observe($("log"));
+function appendToLog(el) {
+  $("log").append(el);
+  keepScrolled();
 }
 function keepScrolled() {
   const box = $("log");
-  if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
+  if (stick) box.scrollTop = box.scrollHeight;
+  else $("latest").hidden = false;
 }
 
 function showReview(text, timeout) {
@@ -232,15 +273,82 @@ function hideReview() {
   $("review").hidden = true;
 }
 
-function showMemory(book) {
-  $("memory").innerHTML = "";
-  for (const e of book) {
-    const li = document.createElement("li");
-    li.textContent = e.value;
-    $("memory").append(li);
-  }
-  if (book.length) $("memory-box").open = true;
+// --- memory panel: see, filter, edit, delete and add what the robot remembers ----------------------
+const KIND = { note: "your note", feedback: "correction", lesson: "lesson", skill: "skill", constraint: "constraint" };
+let memEntries = [];
+
+function showMemory(entries) {
+  const grew = entries.length > memEntries.length;
+  memEntries = entries;
+  $("mem-count").textContent = entries.length;
+  renderMemory();
+  if (grew) $("mem").classList.remove("collapsed");
 }
+
+function renderMemory() {
+  const q = $("mem-filter").value.trim().toLowerCase();
+  const list = $("mem-list");
+  list.innerHTML = "";
+  const shown = memEntries.filter((e) => !q || `${e.kind} ${e.key} ${e.value}`.toLowerCase().includes(q));
+  if (!shown.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = memEntries.length ? "Nothing matches." : "Nothing yet. Corrections and saved skills show up here.";
+    list.append(li);
+  }
+  for (const e of shown) {
+    const li = document.createElement("li");
+    li.dataset.id = e.id;
+    li.className = `kind-${e.kind}`;
+    li.innerHTML = '<div class="meta"><span class="kind"></span><span class="key"></span><button class="del" title="Forget this">×</button></div><div class="value" title="Click to edit"></div>';
+    li.querySelector(".kind").textContent = KIND[e.kind] || e.kind;
+    li.querySelector(".key").textContent = e.key && e.key !== "GENERAL" ? e.key : "";
+    const value = li.querySelector(".value");
+    value.textContent = e.value;
+    // notes, corrections, lessons and constraints are text; skill files and DROC skills are code (delete only)
+    const editable = e.id.startsWith("sb:") || e.id.startsWith("droc:");
+    value.contentEditable = editable ? "plaintext-only" : "false";
+    value.title = editable ? "Click to edit" : "";
+    value.onkeydown = (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); value.blur(); }
+      if (ev.key === "Escape") { value.textContent = e.value; value.blur(); }
+    };
+    value.onblur = () => {
+      const text = value.textContent.trim();
+      if (text && text !== e.value) send({ type: "memory_edit", id: e.id, text });
+      else value.textContent = e.value;
+    };
+    li.querySelector(".del").onclick = () => send({ type: "memory_delete", id: e.id });
+    if (e.code) {
+      const d = document.createElement("details");
+      d.innerHTML = "<summary>code</summary><pre></pre>";
+      d.querySelector("pre").textContent = e.code;
+      li.append(d);
+    }
+    list.append(li);
+  }
+}
+
+function flashMemory(ids) {
+  for (const id of ids || []) {
+    const li = $("mem-list").querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (!li) continue;
+    li.classList.remove("used");
+    void li.offsetWidth;              // restart the animation
+    li.classList.add("used");
+    li.scrollIntoView({ block: "nearest" });
+  }
+  if (ids?.length) toast(`Using ${ids.length} memor${ids.length === 1 ? "y" : "ies"}`);
+}
+
+$("mem-filter").oninput = renderMemory;
+$("mem-toggle").onclick = () => $("mem").classList.toggle("collapsed");
+$("mem-add").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("mem-text").value.trim();
+  if (text) send({ type: "memory_add", text });
+  $("mem-text").value = "";
+};
 
 $("policy").onchange = showBlurb;
 $("scene").onchange = () => {
@@ -266,7 +374,7 @@ $("say-form").onsubmit = (e) => {
   if (text) send({ type: "say", text });
   $("say").value = "";
 };
-$("forget").onclick = () => send({ type: "forget" });
+$("forget").onclick = () => { if (memEntries.length && confirm("Forget everything the robot has learned?")) send({ type: "forget" }); };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && running) send({ type: "interrupt" });
 });

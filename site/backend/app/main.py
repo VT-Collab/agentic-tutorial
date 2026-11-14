@@ -119,7 +119,7 @@ async def session(ws: WebSocket):
             elif kind in ("start", "reset"):
                 stop.set()          # cancel whatever is running; the worker clears it
                 inbox.put(msg)
-            elif kind in ("say", "approve", "forget"):
+            elif kind in ("say", "approve", "forget", "memory_add", "memory_edit", "memory_delete"):
                 inbox.put(msg)
     except (WebSocketDisconnect, RuntimeError):
         pass

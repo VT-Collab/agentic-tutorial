@@ -21,10 +21,12 @@ Robot API (call as `robot.<fn>`). World frame: +x forward (away from the robot's
 - robot.can_reach(xyz, arm=None) -> True if that arm (default: best_arm) can reach xyz pointing down, and the point 10 cm above it.
   On two-armed robots each arm reaches mostly its own side: to move an object across, set it down in the middle and use the other arm.
 - robot.objects() -> list of object names in the scene.
-- robot.get_object(name) -> {name, position [x,y,z] (center; for containers the bottom center), yaw, dimensions [dx,dy,dz], top_z, container}.
+- robot.get_object(name) -> {name, position [x,y,z] (center; for containers the bottom center), yaw, dimensions [dx,dy,dz], top_z,
+  grasp_point [x,y,z] (where to close the fingers; differs from position for curved objects), grasp_yaw, container}.
 - robot.get_state(arm=None) -> {arm, tcp_position, holding, gripper, arms: {name: {tcp_position, holding}}}.
 - robot.move_to(xyz, arm=None): move the tool point in a straight line to [x, y, z], keeping orientation. Returns True if reached.
-- robot.top_grasp(yaw=0.0, arm=None): point the tool straight down, rotated `yaw` about z.
+- robot.top_grasp(yaw=0.0, arm=None): point the tool straight down, fingers closing along world direction `yaw`.
+  get_object(name)["grasp_yaw"] is the direction across the object's narrow side.
 - robot.open_gripper(arm=None): release whatever is held.
 - robot.close_gripper(arm=None): grasp the object at the tool point. Returns its name, or None.
 - robot.home(arm=None): return one arm (or all) to the start pose.
@@ -81,7 +83,7 @@ class RobotAPI:
         a = self._w.arms[arm or self.best_arm([xyz])]
         for dz in (0.0, 0.1):
             p = [float(xyz[0]), float(xyz[1]), float(xyz[2]) + dz]
-            if self._w._ik(a, p, self._w.best_down_quat(a, p, self._yaw or 0.0), full=True, iters=10)[1] > 0.01:
+            if self._w._ik(a, p, self._w.best_down_quat(a, p, self._w.ee_yaw(a, self._yaw or 0.0)), full=True, iters=10)[1] > 0.01:
                 return False
         return True
 
@@ -113,7 +115,7 @@ class RobotAPI:
         xyz[2] = max(xyz[2], 0.005)
         a = self._arm(arm, xyz)
         self._w.publish({"type": "target", "pos": xyz, "arm": a.spec.name})
-        quat = self._w.best_down_quat(a, xyz, self._yaw) if self._yaw is not None and not a.attached else None
+        quat = self._w.best_down_quat(a, xyz, self._w.ee_yaw(a, self._yaw)) if self._yaw is not None and not a.attached else None
         ok = self._w.move_tcp(a, xyz, quat)
         if not ok:
             got = [round(v, 3) for v in self._w.tcp_pose(a)[0]]
@@ -124,7 +126,7 @@ class RobotAPI:
         self._yaw = float(yaw)
         a = self._arm(arm)
         pos = self._w.tcp_pose(a)[0]
-        quat = self._w.best_down_quat(a, pos, self._yaw)
+        quat = self._w.best_down_quat(a, pos, self._w.ee_yaw(a, self._yaw))
         return True if quat is None else self._w.move_tcp(a, pos, quat)
 
     def side_grasp(self, yaw: float = 0.0, arm: str | None = None, pitch: float = 0.0) -> bool:
@@ -193,10 +195,10 @@ def _move(robot: RobotAPI, obj: str, target, arm: str) -> bool:
     if robot.get_state()["mobile"]:
         robot.go_to(obj)
     o = robot.get_object(obj)
-    x, y, z = o["position"]
+    x, y, z = o["grasp_point"]
     robot.move_to([x, y, z + 0.1], arm=arm)
     robot.open_gripper(arm=arm)
-    robot.top_grasp(o["yaw"], arm=arm)
+    robot.top_grasp(o["grasp_yaw"], arm=arm)
     suction = robot.get_state(arm)["gripper"] == "suction"
     robot.move_to([x, y, o["top_z"] if suction else z], arm=arm)
     if not robot.close_gripper(arm=arm):

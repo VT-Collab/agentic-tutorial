@@ -20,7 +20,7 @@ export class Viewer {
     this.renderer.shadowMap.type = THREE.PCFShadowMap; // shadow.radius only blurs with PCF, not PCFSoft
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xf6f4f0);
+    this.scene.background = backdrop();
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.01, 20);
     this.camera.up.set(0, 0, 1);
     this.camera.position.set(0.9, -0.9, 0.75);
@@ -73,6 +73,12 @@ export class Viewer {
       this.controls.target.set(...msg.camera.target);
       this.controls.update();
       const e = msg.camera.extent;
+      const res = e > 1.5 ? 4096 : 2048;     // a room needs a sharper shadow map than a tabletop
+      if (this.sun.shadow.mapSize.x !== res) {
+        this.sun.shadow.mapSize.set(res, res);
+        this.sun.shadow.map?.dispose();
+        this.sun.shadow.map = null;
+      }
       Object.assign(this.sun.shadow.camera, { left: -e, right: e, top: e, bottom: -e, far: 4 * e + 2 });
       this.sun.position.set(0.6 * e, -0.8 * e, 1.6 * e + 0.6);
       this.sun.shadow.camera.updateProjectionMatrix();
@@ -192,11 +198,13 @@ export class Viewer {
       : new THREE.MeshPhysicalMaterial({
           color, roughness: 0.45, clearcoat: 0.3, clearcoatRoughness: 0.4, transparent: a < 1, opacity: a,
         });
-    if (body === "table" || body === "island") {
+    if (body === "table" || body === "island" || v.material === "wood") {
       mat.map = woodTexture(color);
       mat.color.set(0xffffff);
       mat.roughness = 0.7;
       mat.clearcoat = 0;
+    } else if (v.material) {
+      applyMaterial(mat, v.material, color, v.size);
     }
     const holder = new THREE.Group();
     holder.position.set(...v.pos);
@@ -227,6 +235,79 @@ export class Viewer {
       }).catch((e) => console.warn("mesh failed", v.mesh, e));
     }
   }
+}
+
+// --- materials from the backend's hints (no image assets) ---------------------------------------
+function applyMaterial(mat, kind, color, size) {
+  const set = (o) => Object.assign(mat, { clearcoat: 0, clearcoatRoughness: 0.3, metalness: 0, ...o });
+  if (kind === "steel") set({ metalness: 0.85, roughness: 0.32, envMapIntensity: 1.1 });
+  else if (kind === "glass") set({ color: new THREE.Color(0x15181c), roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.4 });
+  else if (kind === "granite") set({ map: graniteTexture(), color: new THREE.Color(0xffffff), roughness: 0.3, clearcoat: 0.6 });
+  else if (kind === "paint") set({ roughness: 0.55, clearcoat: 0.15 });
+  else if (kind === "plastic") set({ roughness: 0.6 });
+  else if (kind === "tile") {
+    const t = tileTexture().clone();
+    const span = size ? Math.max(size[0], size[1]) : 4;
+    t.repeat.set(span / 1.2, span / 1.2);       // 30 cm tiles, four per texture
+    t.needsUpdate = true;
+    set({ map: t, color: new THREE.Color(0xffffff), roughness: 0.55, clearcoat: 0.1 });
+  }
+}
+
+function canvasTexture(size, draw, repeat = false) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  draw(c.getContext("2d"), size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+let granite = null;
+function graniteTexture() {
+  granite ??= canvasTexture(512, (g, n) => {
+    g.fillStyle = "#3a3b3e";
+    g.fillRect(0, 0, n, n);
+    let seed = 11;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 9000; i++) {
+      const l = rand();
+      g.fillStyle = l > 0.93 ? "rgba(225,222,215,0.8)" : l > 0.6 ? "rgba(90,90,95,0.7)" : "rgba(20,20,22,0.6)";
+      const r = rand() * 2.2 + 0.4;
+      g.fillRect(rand() * n, rand() * n, r, r);
+    }
+  }, true);
+  return granite;
+}
+
+let tiles = null;
+function tileTexture() {
+  tiles ??= canvasTexture(512, (g, n) => {
+    const k = n / 4;
+    let seed = 5;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    g.fillStyle = "#b9b4ab";                      // grout
+    g.fillRect(0, 0, n, n);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      const v = 214 + Math.round(rand() * 14);
+      g.fillStyle = `rgb(${v},${v - 3},${v - 9})`;
+      g.fillRect(i * k + 2, j * k + 2, k - 4, k - 4);
+    }
+  }, true);
+  return tiles;
+}
+
+// soft vertical gradient behind everything
+function backdrop() {
+  return canvasTexture(256, (g, n) => {
+    const grad = g.createLinearGradient(0, 0, 0, n);
+    grad.addColorStop(0, "#f7f5f1");
+    grad.addColorStop(1, "#dcd7cf");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, n, n);
+  });
 }
 
 // procedural wood grain, so the table needs no image assets

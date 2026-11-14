@@ -34,6 +34,8 @@ class Arm:
     tcp_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)   # grasp point in the ee link frame
     down_rpy: tuple[float, float, float] = (PI, 0.0, 0.0)       # ee orientation for a top grasp
     orient: bool = True              # False: IK on position only, posture pulled toward `home` (humanoid arms)
+    contact_grasp: bool = True       # parallel grippers: hold only when both fingers touch the object.
+                                     # False for models whose fingers have no collision geometry (YAM)
     ghost_links: tuple[str, ...] = ()   # links that don't collide (dexterous hands; grasps attach directly)
 
 
@@ -119,7 +121,7 @@ EMBODIMENTS = {
             arms=tuple(
                 Arm(side, joints=tuple(f"{side}_joint{i}" for i in range(1, 7)), ee_link=f"{side}_gripper",
                     fingers=_fingers((f"{side}_joint7", f"{side}_joint8"), 0.047, 0.0), max_width=0.094,
-                    tcp_offset=(0.0, 0.0, 0.09), ready=(-0.05, 0.2 * s, 0.2),
+                    tcp_offset=(0.0, 0.0, 0.09), ready=(-0.05, 0.2 * s, 0.2), contact_grasp=False,
                     down_rpy=(PI, 0.0, PI if side == "left" else 0.0))   # mirror the wrist cameras
                 for side, s in (("left", 1), ("right", -1))),
         ),

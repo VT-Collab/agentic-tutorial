@@ -110,9 +110,11 @@ class Memo(Policy):
         lore = memory.retrieve(self.book, key, k=20, min_score=self.min_score, kinds=("feedback",))
         lore += [e for e in memory.retrieve(self.book, self.rag_key(ctx, "GENERAL"), k=10, min_score=self.min_score,
                                             kinds=("feedback",)) if e not in lore]
+        lore = memory.notes(ctx.memory) + lore           # what people wrote always applies
         if not lore:
             return ""
         ctx.log("memory", "Retrieved:\n" + "\n".join(f"- {e['value']}" for e in lore))
+        ctx.emit_memory(used=memory.ids_of(ctx.memory, lore))
         context = "Use the following past experience as feedback:\n" + "\n".join(f"- {e['value']}" for e in lore)
         templates = memory.retrieve(self.book, f"TEMPLATE {subtask}", k=len(self.book), min_score=self.min_score,
                                     kinds=("skill",))
@@ -143,12 +145,13 @@ class Memo(Policy):
         for k, v in lore.items():
             self.book.append({"kind": "feedback", "key": self.rag_key(ctx, k), "value": v})
             ctx.log("memory", f"Saved [{k}]: {v}")
-        ctx.emit({"type": "memory", "skillbook": self.book})
+        ctx.emit_memory()
 
     def consolidate_success(self, ctx: Context, messages: list, subtask: str, code: str):
         """Phase 4: save a generalized template unless one exists for this subtask."""
         key = f"TEMPLATE {subtask}"
-        if memory.retrieve(self.book, key, k=1, min_score=0.999, kinds=("skill",)) or not code:
+        # exact match: word-set similarity would treat PLACE(a, b) and PLACE(b, a) as the same skill
+        if any(e.get("kind") == "skill" and e.get("key") == key for e in self.book) or not code:
             return
         content = (f"The code for subtask `{subtask}` executed successfully. Please enter PHASE 4. "
                    "Take the executed code below and convert it into a generalized Python function template. "
@@ -157,5 +160,5 @@ class Memo(Policy):
         func = strip_fences(ctx.ask_llm(messages))
         self.book.append({"kind": "skill", "key": key, "value": f"template for {subtask}", "code": func})
         ctx.log("memory", f"Saved template for {subtask}")
-        ctx.emit({"type": "memory", "skillbook": self.book})
+        ctx.emit_memory()
         messages.pop()
