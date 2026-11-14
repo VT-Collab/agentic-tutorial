@@ -23,6 +23,8 @@ services:
     command: uvicorn app.llm_relay:app --host 172.29.0.1 --port 8001
     network_mode: host
     env_file: .env      # LLM_BASE_URL, LLM_API_KEY, RELAY_TOKEN
+    volumes:
+      - ./backend:/srv
 
   frontend:
     build:

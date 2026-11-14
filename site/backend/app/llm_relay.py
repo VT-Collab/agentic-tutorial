@@ -32,8 +32,10 @@ async def relay(path: str, request: Request):
     if path not in ("chat/completions", "models"):
         raise HTTPException(404)
     upstream = client.build_request(request.method, f"{UPSTREAM}/{path}", content=await request.body(),
-                                    headers={"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"})
+                                    headers={"Authorization": f"Bearer {KEY}", "Content-Type": "application/json",
+                                             "Accept-Encoding": "identity"})
     r = await client.send(upstream, stream=True)
-    return StreamingResponse(r.aiter_raw(), status_code=r.status_code,
+    # aiter_bytes decodes gzip if upstream compresses anyway; the header below doesn't carry Content-Encoding
+    return StreamingResponse(r.aiter_bytes(), status_code=r.status_code,
                              headers={"Content-Type": r.headers.get("content-type", "application/json")},
                              background=BackgroundTask(r.aclose))
