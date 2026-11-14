@@ -6,7 +6,7 @@ services:
     env_file: .env
     environment:
       # the key stays in llm-relay; model-written code runs in this container
-      LLM_BASE_URL: http://llm-relay:8001/v1
+      LLM_BASE_URL: http://172.29.0.1:8001/v1
       LLM_API_KEY: ${RELAY_TOKEN:?set RELAY_TOKEN in .env}
     volumes:
       - ./backend:/srv
@@ -15,10 +15,14 @@ services:
     depends_on:
       - llm-relay
 
+  # Host networking: VPN clients such as Cisco AnyConnect (VT) cut off containers on Docker's bridge
+  # networks from the internet, but leave the host's own traffic alone. Only the relay needs to go out.
+  # It listens on the compose network's gateway, so it is reachable from the containers, not the LAN.
   llm-relay:
     build: ./backend
-    command: uvicorn app.llm_relay:app --host 0.0.0.0 --port 8001
-    env_file: .env      # LLM_BASE_URL, LLM_API_KEY, RELAY_TOKEN; not published to the host
+    command: uvicorn app.llm_relay:app --host 172.29.0.1 --port 8001
+    network_mode: host
+    env_file: .env      # LLM_BASE_URL, LLM_API_KEY, RELAY_TOKEN
 
   frontend:
     build:
@@ -46,6 +50,12 @@ services:
       resources:
         reservations:
           devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
+
+networks:
+  default:
+    ipam:
+      # fixed so the backend can find the relay at the gateway; 172.17-172.24 are taken by the VT VPN
+      config: [{ subnet: 172.29.0.0/16, gateway: 172.29.0.1 }]
 
 volumes:
   ollama:
