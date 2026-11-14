@@ -28,6 +28,8 @@ app.mount("/assets/pybullet_data", StaticFiles(directory=pybullet_data.getDataPa
 app.mount("/assets/robots", StaticFiles(directory=Path(__file__).resolve().parent.parent / "assets" / "robots"), name="robots")
 app.mount("/assets/objects", StaticFiles(directory=Path(__file__).resolve().parent.parent / "assets" / "objects"), name="objects")
 slots = asyncio.Semaphore(MAX_SESSIONS)
+# opencode runs take ~200 MB each on top of the worker
+agent_slots = CTX.BoundedSemaphore(int(os.environ.get("MAX_AGENTIC", "2")))
 waiting: list[WebSocket] = []
 
 
@@ -36,7 +38,8 @@ def config():
     return {
         "embodiments": [{"name": e.name, "label": e.label} for e in EMBODIMENTS.values()],
         "scenes": [{"name": k, "label": SCENES[k]["label"], "embodiments": embodiments_for(k)} for k in SCENES],
-        "policies": [{"name": p.name, "label": p.label, "blurb": p.blurb, "uses_llm": p.uses_llm}
+        "policies": [{"name": p.name, "label": p.label, "blurb": p.blurb, "uses_llm": p.uses_llm,
+                      "differs": list(p.differs)}
                      for p in POLICIES.values()]
                     + [{"name": k, "label": l, "blurb": b, "planned": True} for k, (l, b) in PLANNED.items()],
         "models": available_models(),
@@ -70,7 +73,7 @@ async def session(ws: WebSocket):
     inbox, out = CTX.Queue(), CTX.Queue()
     interrupt, stop = CTX.Event(), CTX.Event()
     init = {"embodiment": params.get("embodiment", "panda"), "scene": params.get("scene", "cubes")}
-    proc = CTX.Process(target=worker_main, args=(inbox, out, interrupt, stop, init), daemon=True)
+    proc = CTX.Process(target=worker_main, args=(inbox, out, interrupt, stop, init, agent_slots), daemon=True)
     proc.start()
     last_seen = time.monotonic()
     closed = asyncio.Event()

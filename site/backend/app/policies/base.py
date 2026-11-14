@@ -105,7 +105,9 @@ class Policy:
     name = "base"
     label = "Base"
     blurb = ""
+    differs: tuple[str, ...] = ()   # how this port differs from the original method, shown on the site
     uses_llm = True
+    heavy = False    # runs a separate agent process; limited by MAX_AGENTIC
 
     def run(self, task: str, ctx: Context) -> None:
         raise NotImplementedError

@@ -42,6 +42,9 @@ function fillRobots() {
 function showBlurb() {
   const p = config.policies.find((x) => x.name === $("policy").value);
   $("blurb").textContent = p ? p.blurb : "";
+  const notes = p?.differs || [];
+  $("differs").hidden = !notes.length;
+  $("differs").querySelector("ul").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
   $("model").disabled = p && !p.uses_llm;
 }
 

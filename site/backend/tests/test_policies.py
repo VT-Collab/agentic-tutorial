@@ -141,3 +141,18 @@ def test_kitchen_api_doc_and_render():
     doc = ctx.robot.doc()
     assert "go_to" in doc and "side_grasp" in doc and "floor at z=0" in doc
     assert ctx.world.render_png()[:4] == b"\x89PNG"
+
+
+def test_agentic_cap_refuses_when_busy(monkeypatch):
+    import multiprocessing as mp
+    from app import worker
+    slots = mp.get_context("spawn").BoundedSemaphore(1)
+    slots.acquire()                       # another visitor holds the only slot
+    monkeypatch.setattr(worker, "AGENT_SLOTS", slots)
+    w, events = World("panda", "cubes", realtime=False), []
+    human = Human(w, queue.Queue(), events.append)
+    worker.run_episode({"policy": "memo_agentic", "task": "put the red cube on the blue cube"}, w, human, {}, events.append)
+    assert any("busy" in e.get("text", "") for e in events)
+    assert events[-1]["state"] == "idle"
+    slots.release()
+    assert slots.acquire(timeout=0)       # nothing leaked

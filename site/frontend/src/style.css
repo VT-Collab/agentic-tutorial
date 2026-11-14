@@ -37,6 +37,9 @@ button { padding: 6px 14px; border: 1px solid var(--accent); background: #fff; c
 form button { background: var(--accent); color: #fff; border: 0; }
 form { display: flex; gap: 6px; margin: 0; }
 #blurb { margin: 0; font-size: 14px; color: var(--muted); min-height: 2.6em; }
+#differs { font-size: 13px; color: var(--muted); }
+#differs summary { cursor: pointer; }
+#differs ul { margin: 4px 0 0; padding-left: 18px; }
 #review { border: 2px solid var(--accent); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 #review-bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
 #review-bar div { height: 100%; width: 100%; background: var(--accent); }

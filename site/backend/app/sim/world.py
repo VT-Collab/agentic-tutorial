@@ -234,7 +234,7 @@ class World:
         self.objects[name], self.kinds[name] = body, "articulated"
         self.static.add(name)
         self.body_names[body] = name
-        lo, hi = p.getAABB(body)
+        lo, hi = self._aabb(body)
         self.dims[name] = [round(h - l, 3) for l, h in zip(lo, hi)]
         self.units[name] = {"joint": joint_link, "handle": handle_link, "type": jtype, "sign": open_sign,
                             "limits": limits, "normal": [-1.0, 0.0, 0.0]}
@@ -766,6 +766,11 @@ class World:
             "kind": self.kinds.get(name, "object"),
         }
 
+    def _aabb(self, body: int):
+        """Bounds of every link, not just the base (getAABB(body) alone is the base link)."""
+        boxes = [self.p.getAABB(body, i) for i in range(-1, self.p.getNumJoints(body))]
+        return [min(b[0][k] for b in boxes) for k in range(3)], [max(b[1][k] for b in boxes) for k in range(3)]
+
     def _unit_info(self, name: str) -> dict:
         p, u, body = self.p, self.units[name], self.objects[name]
         q = p.getJointState(body, u["joint"])[0]
@@ -776,12 +781,12 @@ class World:
         js = p.getLinkState(body, u["joint"])
         axis = p.getJointInfo(body, u["joint"])[13]
         axis_w = p.multiplyTransforms([0, 0, 0], js[5], axis, [0, 0, 0, 1])[0]
-        blo, bhi = p.getAABB(body)
+        blo, bhi = self._aabb(body)
         r = lambda v: [round(float(x), 3) for x in v]
         info = {"name": name, "kind": "articulated", "joint": u["type"],
                 "position": r([(a + b) / 2 for a, b in zip(blo, bhi)]), "dimensions": self.dims[name],
                 "top_z": round(bhi[2], 3), "container": False, "yaw": 0.0,
-                "handle": r([(a + b) / 2 for a, b in zip(hlo, hhi)]),
+                "handle": r([(a + b) / 2 for a, b in zip(hlo, hhi)]), "handle_size": r([b - a for a, b in zip(hlo, hhi)]),
                 "front_normal": u["normal"], "axis": r(axis_w),
                 "joint_position": round(q, 3), "open_limit": round(full, 3), "open_fraction": round(frac, 2)}
         if u["type"] == "revolute":

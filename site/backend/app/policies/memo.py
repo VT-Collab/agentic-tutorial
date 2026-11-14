@@ -32,6 +32,11 @@ def extract_json(text: str) -> dict:
 class Memo(Policy):
     name = "memo"
     label = "MEMO"
+    differs = (
+        "Uses this site's robot API, the same for every robot.",
+        "Skillbook lookup uses word lists instead of MiniLM embeddings.",
+        "Attempts per subtask are capped.",
+    )
     blurb = ("Picks one subtask at a time. After each one you get a short review window "
              "(silence = approve). A correction rolls the subtask back and becomes memory; "
              "successful code becomes a reusable template.")

@@ -43,6 +43,12 @@ def last_json(text: str):
 class Droc(Policy):
     name = "droc"
     label = "DROC"
+    differs = (
+        "Prompts are written from the paper; its exact prompts are not published.",
+        "Visual matching uses object color and size instead of DINO-v2/CLIP features.",
+        "A review window after each skill, as in the other methods.",
+        "Code errors are handled like skill-level corrections.",
+    )
     blurb = ("Sorts each correction into plan-level (replans) or skill-level (rewrites the code from "
              "where the robot is), then distills it into knowledge retrieved on similar tasks.")
     max_steps = 16

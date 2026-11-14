@@ -15,8 +15,7 @@ backend (FastAPI)  ── one worker *process* per visitor, capped by MAX_SESSIO
    ▼
 LLM_BASE_URL (OpenAI-compatible)
    dev:  mock (no model) | ollama | llama-server on the laptop
-   both: llm-relay container (holds the key) ─► VT ARC hosted API (gpt-oss-120b, DeepSeek-V4.1-Flash)
-                         └► fallback hosted gpt-oss (OpenRouter/Groq) when the ARC job is down
+   both: llm-relay container (holds the key) ─► VT ARC hosted API (gpt-oss-120b, DeepSeek-V4.1-Flash, GLM-5.3)
 ```
 
 - Physics runs on the server and the browser only renders. The backend sends each body's
@@ -80,12 +79,12 @@ Notes
       | MEMO | 123 s | 36 s |
       | DROC | 620 s (6-step plan, 3 code errors recovered) | 265 s |
       | TrajGen | 102 s | 54 s |
-- [ ] Live check on bimanual / G1 and with real corrections from the browser
 - [x] MEMO-agentic = MEMO through opencode 1.19.5 (binary in the backend image). `agentic/tools.py` (ported
       from nesy), `agentic/mcp.py` (MCP over localhost HTTP; tool calls run on the worker's main thread),
       `policies/memo_agentic.py`. opencode's own bash/file tools are off. `agentic/mock_openai.py` scripts
       opencode for the mock model (no key, works offline). Tested: corrections, rollback, curator, WebSocket.
-- [ ] Cap concurrent opencode sessions separately (~200 MB RAM each)
+- [x] Cap concurrent opencode sessions separately (~200 MB RAM each): `MAX_AGENTIC` (default 2), shared semaphore;
+      extra MEMO-agentic starts get a "busy" message
 - [x] Per-session workspace for MEMO-agentic: opencode read/write/edit/glob/grep allowed only there
       (`external_directory: deny`, verified: config, parent dir, /tmp, /etc, glob / all refused). Config + HOME
       live outside it; workspace opencode.json/.opencode are deleted before each run. `skills/*.py` are loaded
@@ -107,7 +106,12 @@ Notes
 - [x] TrajGen follows `LLMp@testing/irl_new_subtasks:LMTrajGen_baseline/`: MAIN_PROMPT, detect_object,
       execute_trajectory waypoints (`World.follow`), print-output loop, stop on error / task_completed().
       Deviations in `policies/trajgen.py` (sim perception, `arm=` for bimanual, feedback appended to next prompt).
-- [ ] Show each method's deviations on the site (a "how this differs from the paper" note per method)
+- [x] Show each method's deviations on the site: `Policy.differs`, shown under the method picker
+- [x] Live matrix (2026-11-14): 4 methods x 7 robot/scene/task cases with DeepSeek, `claude_work/matrix/results.md`.
+      After fixes: MEMO-agentic 7/7, MEMO 6/7, DROC 6/7, TrajGen 3/7. Fixed: max_tokens 6000 -> 16000 (empty replies),
+      kitchen unit bounds (base link only), TrajGen handle detection.
+- [ ] Same matrix with gpt-oss-120b; repeat each cell 3x for variance
+- [ ] Live check with real corrections from the browser
 - [x] Prompts as editable markdown in `site/backend/app/prompts/`
 
 ### 3. Embodiments and scenes
@@ -140,10 +144,11 @@ Notes
 ### 4. LLM backend
 - [x] VT ARC hosts an OpenAI-compatible gateway: `https://llm-api.arc.vt.edu/api/v1`, personal key from
       llm.arc.vt.edu (Settings > Account > API keys). Models: `gpt-oss-120b` (+ `-thinking-low/-high`),
-      `DeepSeek-V4.1-Flash` (vision, 1M context), `GLM-5.3`. Limits: 10 concurrent per model per user,
+      `DeepSeek-V4.1-Flash` (+ `-thinking-low/-max`, vision, 1M context), `GLM-5.3` (+ `-thinking-high`, text only). Limits: 10 concurrent per model per user,
       20 total, 8k output tokens non-streaming; 429/503 when busy (client retries).
 - [x] Vision: `LLM_VISION_MODELS` get a CPU-rendered front view (640x480 PNG) on every request; shown in the log
 - [x] ARC key goes in `site/.env` (gitignored)
+- [x] Relay fix (2026-11-14): ARC started gzipping responses; the relay now decodes them. Dev relay mounts the source.
 - [ ] Public site: ARC terms forbid sharing keys. Ask ARC (help ticket) whether a project/service key may back a
       public demo, and what rate limits apply. Until then the public site runs mock only or a per-visitor key.
 - [x] Key isolation: only the `llm-relay` container holds the ARC key (dev and prod). The backend, which runs

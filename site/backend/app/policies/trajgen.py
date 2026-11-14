@@ -11,6 +11,7 @@ need one; the baseline has no human feedback, so here interrupts and corrections
 the next prompt as "Human feedback: ...".
 """
 
+import math
 import re
 
 from ..errors import Interrupted
@@ -19,9 +20,16 @@ from .base import Context, Policy, prompt
 PRINT_OUTPUT = "Print statement output:\n{out}\n"
 
 
+PART_WORDS = {"handle", "handles", "knob", "pull", "grip"}
+
 class TrajGen(Policy):
     name = "trajgen"
     label = "TrajGen"
+    differs = (
+        "Object positions come from the simulator instead of LangSAM + depth.",
+        "Bimanual robots get an arm argument.",
+        "The original takes no feedback; here corrections are added to the next prompt.",
+    )
     blurb = ("Writes waypoint trajectories in code after detecting objects. No decomposition and no "
              "memory; printed output loops back. Corrections are added to its next prompt.")
     max_rounds = 12
@@ -85,6 +93,17 @@ class TrajGen(Policy):
 
         def detect_object(object_or_object_part: str):
             q = object_or_object_part.lower().strip()
+            words = set(q.split())
+            if words & PART_WORDS:     # handles are parts of the articulated units (LangSAM would segment them)
+                units = [n for n in robot.objects() if robot.get_object(n).get("kind") == "articulated"]
+                named = [n for n in units if set(n.split()) & (words - PART_WORDS)]
+                for n in named or units:
+                    o = robot.get_object(n)
+                    nx, ny = o["front_normal"][:2]
+                    print(f"Detected object '{n} handle' at position {o['handle']}, orientation angle from positive "
+                          f"x-axis in xy-plane: {math.atan2(nx, -ny):.3f} radians, dimensions {o['handle_size']}.")
+                if units:
+                    return
             hits = [n for n in robot.objects() if q in n or n in q or q.split()[-1] in n]
             if not hits:
                 print(f"No '{object_or_object_part}' detected.")

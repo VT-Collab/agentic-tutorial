@@ -9,6 +9,9 @@ import time
 
 from ..sim.tasks import mentions, pick_place_pairs
 
+# reasoning models think before answering; DeepSeek often uses ~6k tokens of thinking on code prompts
+MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "16000"))
+
 
 class LLM:
     name = "base"
@@ -31,11 +34,12 @@ class OpenAICompatible(LLM):
         """Streams, so reasoning and text can be shown live: on_delta(kind, text), kind in {thinking, text}."""
         stream = self.client.chat.completions.create(
             model=self.model, messages=messages, temperature=kw.get("temperature", self.temperature),
-            max_tokens=kw.get("max_tokens", 6000), extra_body=self.extra_body or None, stream=True)
-        parts = []
+            max_tokens=kw.get("max_tokens", MAX_TOKENS), extra_body=self.extra_body or None, stream=True)
+        parts, finish = [], None
         for chunk in stream:
             if not chunk.choices:
                 continue
+            finish = chunk.choices[0].finish_reason or finish
             d = chunk.choices[0].delta
             thinking = getattr(d, "reasoning_content", None) or getattr(d, "reasoning", None) \
                 or (d.model_extra or {}).get("reasoning_content") or (d.model_extra or {}).get("reasoning")
@@ -45,6 +49,8 @@ class OpenAICompatible(LLM):
                 parts.append(d.content)
                 if on_delta:
                     on_delta("text", d.content)
+        if finish == "length" and not parts:
+            print(f"{self.model}: hit max_tokens={kw.get('max_tokens', MAX_TOKENS)} while thinking; empty reply", flush=True)
         return "".join(parts)
 
 

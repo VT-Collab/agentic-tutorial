@@ -62,9 +62,14 @@ def cleanup_session(memory: dict) -> None:
 class MemoAgentic(Policy):
     name = "memo_agentic"
     label = "MEMO-agentic"
+    differs = (
+        "New method from the tutorial: MEMO's loop, with opencode as the actor.",
+        "The model can write its own skill files in a per-session folder.",
+    )
     blurb = ("MEMO run by opencode: the model uses robot tools to plan, rehearse, act, verify and ask for "
              "review, and keeps its own skill files. Corrections roll back the subtask and are remembered.")
     max_minutes = 20
+    heavy = True
 
     def run(self, task, ctx: Context):
         if not shutil.which(OPENCODE):

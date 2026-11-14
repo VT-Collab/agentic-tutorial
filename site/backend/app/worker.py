@@ -24,7 +24,12 @@ from .sim.world import World
 MEM_LIMIT = 3 * 1024**3
 
 
-def worker_main(inbox, out, interrupt, stop, init: dict) -> None:
+AGENT_SLOTS = None    # shared across workers; set by worker_main
+
+
+def worker_main(inbox, out, interrupt, stop, init: dict, agent_slots=None) -> None:
+    global AGENT_SLOTS
+    AGENT_SLOTS = agent_slots
     try:
         # soft limit only, so the opencode child (whose runtime reserves lots of address space) can lift it
         resource.setrlimit(resource.RLIMIT_AS, (MEM_LIMIT, resource.RLIM_INFINITY))
@@ -142,6 +147,12 @@ def run_episode(msg: dict, world: World, human: Human, memory: dict, emit) -> No
     label = f"{policy_cls.label}" + (f" with {model}" if policy_cls.uses_llm else "")
     emit({"type": "episode", "task": task, "policy": policy_cls.name})
     ctx.log("system", f"{label}: {task}")
+    slot = AGENT_SLOTS if policy_cls.heavy and AGENT_SLOTS is not None else None
+    if slot and not slot.acquire(timeout=0):
+        ctx.log("system", f"{policy_cls.label} is busy with other visitors. Try another method or wait a minute.")
+        ctx.status("idle")
+        human.emit = base_emit
+        return
     try:
         policy_cls().run(task, ctx)
         ctx.status("done")
@@ -160,3 +171,5 @@ def run_episode(msg: dict, world: World, human: Human, memory: dict, emit) -> No
         ctx.status("error", str(e)[:200])
     finally:
         human.emit = base_emit
+        if slot:
+            slot.release()
