@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 
 from ..sim.tasks import mentions, pick_place_pairs
 
@@ -268,11 +269,23 @@ BROWSER_MODELS = ["Qwen3-4B", "LittleLamb-0.3B", "LittleLamb-0.3B-CPU"]
 MODEL_NAME = re.compile(r"[\w.:/@+-]{1,160}")
 
 
+class LocalLLM(LLM):
+    """A model on this machine or a server (agentic_policies.models), run off the event loop."""
+
+    def __init__(self, spec: str, max_tokens: int = MAX_TOKENS, temperature: float = 0.2):
+        from ...models import make_model
+        self.model, self.name, self.max_tokens, self.temperature = make_model(spec), spec, max_tokens, temperature
+
+    async def chat(self, messages, on_delta=None, **kw):
+        sampling = {"max_tokens": kw.get("max_tokens", self.max_tokens), "temperature": kw.get("temperature", self.temperature)}
+        return await asyncio.to_thread(self.model.chat, messages, None, on_delta, **sampling)
+
+
 def make_llm(spec: str | None) -> LLM:
-    """spec: 'mock', or a model that runs on the page."""
+    """spec: 'mock', or a model: on the page in the browser; otherwise one of agentic_policies.models."""
     if not spec or spec == "mock" or not MODEL_NAME.fullmatch(spec):
         return MockLLM()
-    return BrowserLLM(spec)
+    return BrowserLLM(spec) if sys.platform == "emscripten" else LocalLLM(spec)
 
 
 def available_models() -> list[str]:

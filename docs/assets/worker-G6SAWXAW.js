@@ -1,4 +1,25 @@
-(function(){"use strict";var J="",Y="",V=`"""Robot tools for MEMO-agentic, served to opencode over MCP. Ported from nesy's ManipulationAgent.
+(function(){"use strict";var H=`"""Agentic policies: an off-the-shelf model plus a harness (prompt, tools, runtime) that connects it to a robot.
+
+    from agentic_policies import AgenticPolicy, make_model, tool_schema
+    from agentic_policies.pusht import PushT          # the paper's running example (pip extra: pusht)
+    from agentic_policies.arm import run_arm          # a MuJoCo Panda with MEMO, DROC, TrajGen (pip extra: arm)
+"""
+
+from .models import make_model
+from .policy import AgenticPolicy, Episode
+from .tools import tool_schema
+
+__version__ = "0.1.0"
+__all__ = ["AgenticPolicy", "Episode", "make_model", "tool_schema"]
+`,Y=`"""A MuJoCo Panda at a table with MEMO, DROC, TrajGen and a scripted baseline: the site's showcase.
+The same code runs in the browser (Pyodide, site/frontend/src/mj) and here (sim/host.py on mujoco)."""
+
+
+def run_arm(*args, **kwargs):
+    """See run.run_arm."""
+    from .run import run_arm
+    return run_arm(*args, **kwargs)
+`,V="",X=`"""Robot tools for MEMO-agentic, served to opencode over MCP. Ported from nesy's ManipulationAgent.
 
 The harness keeps what must be deterministic: checkpoints, human review, rollback, the
 skillbook and its curator. The model decides when to look, rehearse, act, verify and finish.
@@ -333,13 +354,75 @@ def _norm(rel: str) -> str:
 def _short(args: dict) -> str:
     s = ", ".join(f"{k}={v!r}" for k, v in args.items() if k != "code")
     return s[:200] + ("..." if len(s) > 200 else "")
-`,Q=`class Interrupted(Exception):
+`,Q=`# Franka Emika Panda Description (MJCF)
+
+> [!IMPORTANT]
+> Requires MuJoCo 2.3.3 or later.
+
+## Changelog
+
+See [CHANGELOG.md](./CHANGELOG.md) for a full history of changes.
+
+## Overview
+
+This package contains a simplified robot description (MJCF) of the [Franka Emika
+Panda](https://www.franka.de/) developed by [Franka
+Emika](https://www.franka.de/company). It is derived from the [publicly
+available URDF
+description](https://github.com/frankaemika/franka_ros/tree/develop/franka_description).
+
+<p float="left">
+  <img src="panda.png" width="400">
+</p>
+
+## URDF → MJCF derivation steps
+
+1. Converted the DAE [mesh
+   files](https://github.com/frankaemika/franka_ros/tree/develop/franka_description/meshes/visual)
+   to OBJ format using [Blender](https://www.blender.org/).
+2. Processed \`.obj\` files with [\`obj2mjcf\`](https://github.com/kevinzakka/obj2mjcf).
+3. Eliminated the perfectly flat \`link0_6\` from the resulting submeshes created for \`link0\`.
+4. Created a convex decomposition of the STL collision [mesh
+   file](https://github.com/frankaemika/franka_ros/tree/develop/franka_description/meshes/collision)
+   for \`link5\` using [V-HACD](https://github.com/kmammou/v-hacd).
+5. Added \`<mujoco> <compiler discardvisual="false"/> </mujoco>\` to the
+   [URDF](https://github.com/frankaemika/franka_ros/tree/develop/franka_description/robots)'s
+   \`<robot>\` clause in order to preserve visual geometries.
+6. Loaded the URDF into MuJoCo and saved a corresponding MJCF.
+7. Matched inertial parameters with [inertial.yaml](
+   https://github.com/frankaemika/franka_ros/blob/develop/franka_description/robots/common/inertial.yaml).
+8. Added a tracking light to the base.
+9. Manually edited the MJCF to extract common properties into the \`<default>\` section.
+10. Added \`<exclude>\` clauses to prevent collisions between \`link7\` and \`link8\`.
+11. Manually designed collision geoms for the fingertips.
+12. Added position-controlled actuators for the arm.
+13. Added an equality constraint so that the left finger mimics the position of the right finger.
+14. Added a tendon to split the force equally between both fingers and a
+    position actuator acting on this tendon.
+15. Added \`scene.xml\` which includes the robot, with a textured groundplane, skybox, and haze.
+
+### MJX
+
+A version of the Franka Emika Panda environment was created for MJX. Steps:
+
+1. Added \`mjx_panda.xml\`, forked from \`panda.xml\`.
+2. Added \`mjx_scene.xml\` and \`mjx_single_cube.xml\`, forked from \`scene.xml\`.
+3. Gripper collision geometries were modified to contain less geoms. A capsule collision geom was added to the hand.
+4. Solver parameters were tuned for performance.
+5. Actuator \`kp\` and \`kv\` were reduced for more stable simulation.
+6. Added a \`site\` to the gripper.
+7. Removed tendon and added position actuator for the gripper. Changed gripper \`ctrlrange\`.
+
+## License
+
+This model is released under an [Apache-2.0 License](LICENSE).
+`,Z=`class Interrupted(Exception):
     """The visitor pressed stop-and-correct."""
 
 
 class Stopped(Exception):
     """The episode was cancelled (reset, new task, or disconnect)."""
-`,X=`"""The visitor, as seen from inside the worker. Waiting is async: the page keeps delivering messages meanwhile."""
+`,ee=`"""The visitor, as seen from inside the worker. Waiting is async: the page keeps delivering messages meanwhile."""
 
 from __future__ import annotations
 
@@ -416,7 +499,7 @@ class Human:
         text = (m or {}).get("text", "").strip()
         self.emit({"type": "log", "role": "human", "text": text or "(no answer)"})
         return text
-`,Z="",ee=`"""Model clients for the browser showcase: models on the page, and a mock for tests and offline use."""
+`,ne="",te=`"""Model clients for the browser showcase: models on the page, and a mock for tests and offline use."""
 
 from __future__ import annotations
 
@@ -424,6 +507,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 
 from ..sim.tasks import mentions, pick_place_pairs
 
@@ -686,16 +770,28 @@ BROWSER_MODELS = ["Qwen3-4B", "LittleLamb-0.3B", "LittleLamb-0.3B-CPU"]
 MODEL_NAME = re.compile(r"[\\w.:/@+-]{1,160}")
 
 
+class LocalLLM(LLM):
+    """A model on this machine or a server (agentic_policies.models), run off the event loop."""
+
+    def __init__(self, spec: str, max_tokens: int = MAX_TOKENS, temperature: float = 0.2):
+        from ...models import make_model
+        self.model, self.name, self.max_tokens, self.temperature = make_model(spec), spec, max_tokens, temperature
+
+    async def chat(self, messages, on_delta=None, **kw):
+        sampling = {"max_tokens": kw.get("max_tokens", self.max_tokens), "temperature": kw.get("temperature", self.temperature)}
+        return await asyncio.to_thread(self.model.chat, messages, None, on_delta, **sampling)
+
+
 def make_llm(spec: str | None) -> LLM:
-    """spec: 'mock', or a model that runs on the page."""
+    """spec: 'mock', or a model: on the page in the browser; otherwise one of agentic_policies.models."""
     if not spec or spec == "mock" or not MODEL_NAME.fullmatch(spec):
         return MockLLM()
-    return BrowserLLM(spec)
+    return BrowserLLM(spec) if sys.platform == "emscripten" else LocalLLM(spec)
 
 
 def available_models() -> list[str]:
     return ["mock", *BROWSER_MODELS]
-`,ne=`"""Skillbook retrieval without embeddings.
+`,oe=`"""Skillbook retrieval without embeddings.
 
 MEMO scores memories with a "double similarity": lambda_action * sim(actions) + lambda_context * sim(context).
 Here both parts come from word lists instead of MiniLM, so lookup is instant on a CPU:
@@ -841,7 +937,7 @@ def edit(memory: dict, entry_id: str, text: str | None) -> None:
                 constraints.pop(int(j))
             else:
                 constraints[int(j)] = text.strip()[:500]
-`,te=`from .droc import Droc
+`,se=`from .droc import Droc
 from .memo import Memo
 from .scripted import Scripted
 from .trajgen import TrajGen
@@ -850,7 +946,7 @@ POLICIES = {p.name: p for p in (Memo, Droc, TrajGen, Scripted)}
 
 # listed in the UI as "coming soon" until implemented
 PLANNED: dict[str, tuple[str, str]] = {}
-`,oe=`from __future__ import annotations
+`,re=`from __future__ import annotations
 
 import base64
 
@@ -966,7 +1062,7 @@ class Policy:
 
 
 __all__ = ["Context", "Policy", "prompt", "strip_fences", "API_DOC"]
-`,se=`"""DROC (Zha et al., ICRA 2024, arXiv 2311.10678): language corrections are handled at the right
+`,ae=`"""DROC (Zha et al., ICRA 2024, arXiv 2311.10678): language corrections are handled at the right
 level and distilled into reusable knowledge.
 
   retrieve   an LLM picks past tasks of the same category; their constraints + shared knowledge go
@@ -1165,7 +1261,7 @@ class Droc(Policy):
         if lines:
             self.ctx.log("memory", "Skill knowledge:\\n" + "\\n".join(lines))
         return "\\n".join(lines) or "(none)"
-`,re=`"""MEMO, following related/memo/main.py (VT-Collab):
+`,ie=`"""MEMO, following related/memo/main.py (VT-Collab):
 
   loop until DONE():
     Phase 1  identify the next subtask (fresh conversation each subtask)
@@ -1334,7 +1430,7 @@ class Memo(Policy):
         ctx.log("memory", f"Saved template for {subtask}")
         ctx.emit_memory()
         messages.pop()
-`,ae=`from ..errors import Interrupted
+`,le=`from ..errors import Interrupted
 import re
 
 from ..sim.robot_api import open_unit, pick_and_place
@@ -1373,7 +1469,7 @@ class Scripted(Policy):
                     ctx.log("policy", f"retargeting {a} -> {new[0]}")
                 continue
             i += 1
-`,ie=`"""TrajGen, following LLMp LMTrajGen_baseline/main.py (VT-Collab):
+`,ce=`"""TrajGen, following LLMp LMTrajGen_baseline/main.py (VT-Collab):
 
 one system prompt (MAIN_PROMPT); the model calls detect_object, then writes code that builds
 waypoint lists [x, y, z, yaw] and runs them with execute_trajectory. Code blocks run in order;
@@ -1513,7 +1609,7 @@ class TrajGen(Policy):
 
         return {"detect_object": detect_object, "execute_trajectory": execute_trajectory, "go_to": go_to,
                 "open_gripper": open_gripper, "close_gripper": close_gripper, "task_completed": task_completed}
-`,le=`A robot is doing the sub-task "$skill" as part of the plan:
+`,me=`A robot is doing the sub-task "$skill" as part of the plan:
 $plan
 The human said: "$correction"
 Is this a high-level correction (it changes the plan: a task constraint or a user preference, e.g. which object or where)
@@ -1521,7 +1617,7 @@ or a low-level correction (it changes how the current sub-task is executed: a mo
 Answer with one word: high or low.
 MODE: droc_classify
 CORRECTION: $correction
-`,ce=`A human gave this correction to a robot: "$correction"
+`,de=`A human gave this correction to a robot: "$correction"
 Which part of the interaction history does it depend on?
 (a) the last interaction, (b) the initial interaction of the current sub-task, (c) no dependence on history.
 Answer with a single letter.
@@ -1538,7 +1634,7 @@ Think step by step about what in this history would generalize to other tasks an
 Put the JSON last, after your reasoning.
 MODE: droc_extract
 TASK: $skill
-`,me=`The human corrected how the robot executes "$skill". The robot continues from where it is now; the world was not reset.
+`,pe=`The human corrected how the robot executes "$skill". The robot continues from where it is now; the world was not reset.
 Relevant history:
 $history
 Correction: "$correction"
@@ -1554,7 +1650,7 @@ Write new code for the sub-task from the current state. Reply with a single \`\`
 MODE: code
 TASK: $skill
 CORRECTION: $correction
-`,pe=`Your role is to break down instructions into smaller sub-tasks for a $robot.
+`,ue=`Your role is to break down instructions into smaller sub-tasks for a $robot.
 The robot should manipulate one object at a time in each sub-task.
 
 Constraints and preferences to respect:
@@ -1570,7 +1666,7 @@ Instruction: $task
 Output the plan as a numbered list of sub-tasks, one per line, and nothing else.
 MODE: droc_plan
 TASK: $task
-`,de=`The human corrected the plan while the robot was doing "$skill".
+`,he=`The human corrected the plan while the robot was doing "$skill".
 Original plan:
 $plan
 Relevant history:
@@ -1584,13 +1680,13 @@ Write the new plan for what remains, starting from the current state, as a numbe
 MODE: droc_plan
 TASK: $task
 CORRECTION: $correction
-`,ue=`New task: "$task"
+`,_e=`New task: "$task"
 Previous tasks:
 $tasks
 Which previous tasks fall into the same category as the new task (similar goal or objects)?
 Answer with a JSON list of their numbers, e.g. [1, 3], or [] if none.
 MODE: droc_retrieve
-`,he=`You write Python code (Code-as-Policies style) that performs one sub-task with the robot API below.
+`,be=`You write Python code (Code-as-Policies style) that performs one sub-task with the robot API below.
 Read object poses with the API; do not hard-code coordinates. Reply with a single \`\`\`python block.
 
 $api
@@ -1605,7 +1701,7 @@ Plan: $plan
 Current sub-task: $skill
 MODE: code
 TASK: $skill
-`,be=`A human corrected the robot while it worked on a subtask. Write one short, general lesson
+`,ge=`A human corrected the robot while it worked on a subtask. Write one short, general lesson
 that would have avoided the correction next time, phrased as an instruction. If the
 corrections contain nothing reusable, reply NONE.
 
@@ -1615,7 +1711,7 @@ $code
 
 MODE: curate
 TASK: $task
-`,_e=`### Execution History
+`,ye=`### Execution History
 Your previously executed python code:
 $code_history
 
@@ -1637,7 +1733,7 @@ $objects
 
 ### Instruction
 The next thing you should do is $next.
-`,ge=`You are a high-level Robotics Planning Agent controlling a $robot in a physics simulation.
+`,ke=`You are a high-level Robotics Planning Agent controlling a $robot in a physics simulation.
 Your goal is to generate Python code to manipulate objects in a 3D scene to satisfy user commands.
 
 ### OPERATIONAL MODES
@@ -1683,7 +1779,7 @@ If the user does not interrupt, the code you generated succeeded! You must gener
 ---
 
 $api
-`,ye=`You are a sentient AI that can control a robot arm by generating Python code which outputs a list of trajectory points for the robot arm end-effector to follow to complete a given user command.
+`,we=`You are a sentient AI that can control a robot arm by generating Python code which outputs a list of trajectory points for the robot arm end-effector to follow to complete a given user command.
 Each element in the trajectory list is an end-effector pose, and should be of length 4, comprising a 3D position and a rotation value.
 
 AVAILABLE FUNCTIONS:
@@ -1737,7 +1833,76 @@ Stop generation after each code block to wait for it to finish executing before 
 
 The user command is "$task".
 MODE: trajgen
-`,ke=`"""One visitor's showcase session in the browser: the world, memory, and episodes.
+`,xe=`"""Run the showcase's methods on this machine, with the site's code: a Panda at a table in MuJoCo."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import threading
+import time
+
+from .session import Session, scenes
+
+METHODS = ("memo", "droc", "trajgen", "scripted")
+
+
+def run_arm(task: str, method: str = "memo", model: str = "mock", scene: str = "cubes", review_s: float | None = None,
+            viewer: bool = False, interactive: bool = False, log=print) -> dict:
+    """One episode. model: mock, or any spec of agentic_policies.models (hf:, ollama:, openrouter:, openai:).
+    interactive: type corrections in the terminal (an empty line approves). review_s: how long MEMO's reviews
+    wait before silence approves (default 15 s when interactive, otherwise at once). viewer: watch in MuJoCo's
+    viewer, in real time. Returns the final relations."""
+    return asyncio.run(_run(task, method, model, scene, review_s, viewer, interactive, log))
+
+
+async def _run(task, method, model, scene, review_s, viewer, interactive, log):
+    if scene not in scenes():
+        raise ValueError(f"scene must be one of {list(scenes())}")
+    view, clock = None, {}
+
+    def emit(m: dict) -> None:
+        kind = m.get("type")
+        if kind == "log":
+            log(f"{m['role']}: {m['text']}")
+        elif kind == "stream_end" and m.get("text"):
+            log(f"model: {m['text']}")
+        elif kind == "review":
+            log(f"review: {m['subject']}" + ("  (Enter approves; or type a correction)" if interactive else ""))
+        elif kind == "ask":
+            log(f"question: {m['question']}")
+        elif kind == "status" and m.get("state") in ("done", "error"):
+            log(f"{m['state']}{': ' + m['detail'] if m.get('detail') else ''}")
+        elif kind == "frame" and view is not None:
+            now = time.monotonic()           # real time: the sim runs far faster
+            clock.setdefault("start", (now, m["t"]))
+            w0, t0 = clock["start"]
+            if (ahead := w0 + m["t"] - t0 - now) > 0:
+                time.sleep(ahead)
+            view.sync()
+
+    session = Session(emit)
+    session.build("panda", scene)
+    if viewer:
+        import mujoco.viewer
+        view = mujoco.viewer.launch_passive(session.world.h.model, session.world.h.data)
+    if interactive:
+        loop = asyncio.get_running_loop()
+
+        def read():
+            for line in sys.stdin:
+                text = line.strip()
+                loop.call_soon_threadsafe(session.receive, {"type": "say", "text": text} if text else {"type": "approve"})
+        threading.Thread(target=read, daemon=True).start()
+    session.receive({"type": "start", "policy": method, "model": model, "task": task,
+                     "review_s": review_s if review_s is not None else (15 if interactive else 0.01)})
+    await session.task
+    relations = sorted(session.world.relations())
+    log("relations: " + ", ".join(relations))
+    if view is not None:
+        view.close()
+    return {"relations": relations}
+`,ve=`"""One visitor's showcase session in the browser: the world, memory, and episodes.
 
 The page calls receive(msg) for everything it sends. An episode runs as an asyncio task, so stops,
 corrections and approvals keep arriving while the model thinks. (Browser counterpart of the backend's
@@ -1892,7 +2057,7 @@ class Session:
             ctx.status("error", str(e)[:200])
         finally:
             self._stop = self._interrupt = False
-`,we="",xe=`"""Robots for the MuJoCo world, from MuJoCo Menagerie (public/mujoco/<dir>/, see scripts/vendor_menagerie.py).
+`,je="",Ne=`"""Robots for the MuJoCo world, from MuJoCo Menagerie (public/mujoco/<dir>/, see scripts/vendor_menagerie.py).
 
 A robot file is attached into the scene under a prefix, so two copies can share one scene (bimanual).
 Names in Arm (joints, actuators, bodies) are as in the robot's own XML; the world adds the prefix.
@@ -1964,7 +2129,322 @@ _r, _a = _panda()
 EMBODIMENTS = {
     "panda": Embodiment("panda", "Franka Panda", robots=[_r], arms=[_a]),
 }
-`,ve=`"""The API that LLM-written code calls. Same functions on every embodiment.
+`,Ee=`"""The MuJoCo side of the world, on the mujoco package: compile scenes, step, IK, contacts, grasp welds,
+checkpoints, and the geometry and poses a renderer draws.
+
+A line-for-line port of site/frontend/src/mj/sim_host.js (the browser's host on MuJoCo's WASM build), so
+world.py runs unchanged in both places. Results come back the way Pyodide hands JS values to Python:
+lists with .to_py() and objects with attributes.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+GEOM_TYPES = ["plane", "hfield", "sphere", "capsule", "ellipsoid", "cylinder", "box", "mesh"]
+
+
+class L(list):
+    """A list that also answers .to_py(), like a JS array seen from Pyodide."""
+
+    def to_py(self):
+        return list(self)
+
+
+class O(dict):
+    """A dict that also answers attribute access, like a JS object seen from Pyodide."""
+
+    __getattr__ = dict.__getitem__
+
+    def to_py(self):
+        return dict(self)
+
+
+def _l(a) -> L:
+    return L(float(v) for v in np.ravel(a))
+
+
+class SimHost:
+    def __init__(self, robots_dir: str | None = None):
+        self.assets: dict[str, bytes] = {}
+        self.model = self.data = self.kin = None
+        if robots_dir:
+            self.load_robots(robots_dir)
+
+    def load_robots(self, robots_dir: str) -> None:
+        """Robot meshes, under the names the scene XML uses: robots/<dir>/<file> (as the browser loader does)."""
+        root = Path(robots_dir)
+        for d in json.loads((root / "index.json").read_text())["robots"]:
+            for f in json.loads((root / d / "SOURCE.json").read_text())["files"]:
+                if f.endswith((".stl", ".obj", ".msh", ".png")):
+                    self.addFile(f"robots/{d}/{f}", (root / d / f).read_bytes())
+
+    # --- files, compile ------------------------------------------------------------------------------
+    def addFile(self, path: str, data: bytes) -> None:
+        self.assets[path] = bytes(data)
+
+    def compile(self, path: str) -> O:
+        self.model = mujoco.MjModel.from_xml_string(self.assets[path].decode(), self.assets)
+        self.data = mujoco.MjData(self.model)
+        self.kin = mujoco.MjData(self.model)          # physics-free copy for IK
+        mujoco.mj_forward(self.model, self.data)
+        m = self.model
+        return O(nq=m.nq, nv=m.nv, nu=m.nu, ngeom=m.ngeom, neq=m.neq, timestep=m.opt.timestep)
+
+    def id(self, kind: str, name: str) -> int:
+        return mujoco.mj_name2id(self.model, getattr(mujoco.mjtObj, f"mjOBJ_{kind.upper()}"), name)
+
+    def name(self, kind: str, i: int) -> str | None:
+        return mujoco.mj_id2name(self.model, getattr(mujoco.mjtObj, f"mjOBJ_{kind.upper()}"), i)
+
+    @property
+    def time(self) -> float:
+        return self.data.time
+
+    # --- joints, actuators ---------------------------------------------------------------------------
+    def joint(self, name: str) -> O:
+        j = self.id("joint", name)
+        if j < 0:
+            raise ValueError(f"no joint {name}")
+        m = self.model
+        lo, hi = (float(v) for v in m.jnt_range[j])
+        return O(id=j, qadr=int(m.jnt_qposadr[j]), dadr=int(m.jnt_dofadr[j]), range=L([lo, hi]),
+                 limited=bool(m.jnt_limited[j]) if hasattr(m, "jnt_limited") else lo < hi)
+
+    def actuator(self, name: str) -> int:
+        return self.id("actuator", name)
+
+    def getQ(self, adrs) -> L:
+        return L(float(self.data.qpos[int(a)]) for a in adrs)
+
+    def setQ(self, adrs, q) -> None:
+        for a, v in zip(adrs, q):
+            self.data.qpos[int(a)] = v
+        mujoco.mj_forward(self.model, self.data)
+
+    def setCtrl(self, ids, values) -> None:
+        for i, v in zip(ids, values):
+            self.data.ctrl[int(i)] = v
+
+    def getCtrl(self, ids) -> L:
+        return L(float(self.data.ctrl[int(i)]) for i in ids)
+
+    def resetKey(self, i: int) -> None:
+        mujoco.mj_resetDataKeyframe(self.model, self.data, i)
+        mujoco.mj_forward(self.model, self.data)
+
+    def step(self, n: int = 1) -> float:
+        for _ in range(int(n)):
+            mujoco.mj_step(self.model, self.data)
+        return self.data.time
+
+    # --- poses (quaternions x y z w, like three.js) ----------------------------------------------------
+    def site(self, i: int) -> O:
+        return O(pos=_l(self.data.site_xpos[i]), quat=L(_mat2quat(self.data.site_xmat[i])))
+
+    def body(self, i: int) -> O:
+        w, x, y, z = (float(v) for v in self.data.xquat[i])
+        return O(pos=_l(self.data.xpos[i]), quat=L([x, y, z, w]))
+
+    def setBody(self, i: int, pos, quat=None) -> None:
+        m, d = self.model, self.data
+        j = m.body_jntadr[i]
+        a, v = m.jnt_qposadr[j], m.jnt_dofadr[j]
+        d.qpos[a:a + 3] = pos
+        if quat is not None:
+            d.qpos[a + 3:a + 7] = [quat[3], quat[0], quat[1], quat[2]]
+        d.qvel[v:v + 6] = 0
+        mujoco.mj_forward(m, d)
+
+    def bodyAabb(self, i: int, group: int = -1) -> L:
+        lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
+        for g in range(self.model.ngeom):
+            if self.model.geom_bodyid[g] != i or (group >= 0 and self.model.geom_group[g] != group):
+                continue
+            self._geom_aabb(g, lo, hi)
+        return L([_l(lo), _l(hi)])
+
+    def geomAabb(self, g: int) -> L:
+        lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
+        self._geom_aabb(g, lo, hi)
+        return L([_l(lo), _l(hi)])
+
+    def geomsOf(self, i: int) -> L:
+        return L(g for g in range(self.model.ngeom) if self.model.geom_bodyid[g] == i)
+
+    def geomRgba(self, g: int) -> L:
+        m = self.model
+        own = [float(v) for v in m.geom_rgba[g]]
+        mat = m.geom_matid[g]
+        default = own == [0.5, 0.5, 0.5, 1.0]
+        return L(float(v) for v in m.mat_rgba[mat]) if mat >= 0 and default else L(own)
+
+    def bodyOfGeom(self, g: int) -> int:
+        return int(self.model.geom_bodyid[g])
+
+    def rootOf(self, i: int) -> int:
+        return int(self.model.body_rootid[i])
+
+    # --- damped least squares IK for one site over the given joints; the main state is untouched -------
+    def ik(self, site_id: int, joints, pos, quat=None, seed=None, iters: int = 80) -> O:
+        m, kin = self.model, self.kin
+        kin.qpos[:] = self.data.qpos
+        if seed is not None:
+            for j, q in zip(joints, seed):
+                kin.qpos[j.qadr] = q
+        tq = _normalize(np.array(quat, dtype=float)) if quat is not None else None      # x y z w
+        jacp, jacr = np.zeros((3, m.nv)), np.zeros((3, m.nv))
+        dadr = [j.dadr for j in joints]
+        err, best = np.inf, None
+        for it in range(iters + 1):
+            mujoco.mj_kinematics(m, kin)
+            mujoco.mj_comPos(m, kin)
+            ep = np.array(pos, dtype=float) - kin.site_xpos[site_id]
+            cq = np.array(_mat2quat(kin.site_xmat[site_id]))
+            eo = _quat_err(tq, cq) if tq is not None else None
+            e = np.linalg.norm(ep) + (0.05 * (1 - abs(float(np.dot(tq, cq)))) if tq is not None else 0)
+            if e < err:
+                err, best = e, [float(kin.qpos[j.qadr]) for j in joints]
+            if it == iters or (np.linalg.norm(ep) < 1e-4 and (eo is None or np.linalg.norm(eo) < 1e-3)):
+                break
+            mujoco.mj_jacSite(m, kin, jacp, jacr, site_id)
+            if tq is not None:      # orientation rows weighted down
+                J = np.vstack([jacp[:, dadr], 0.5 * jacr[:, dadr]])
+                r = np.concatenate([ep, 0.5 * eo])
+            else:
+                J, r = jacp[:, dadr], ep
+            dq = J.T @ np.linalg.solve(J @ J.T + 0.03 ** 2 * np.eye(len(r)), r)
+            dq *= min(1.0, 0.25 / max(float(np.max(np.abs(dq))), 1e-9))
+            for j, d in zip(joints, dq):
+                q = kin.qpos[j.qadr] + d
+                if j.limited:
+                    q = min(max(q, j.range[0]), j.range[1])
+                kin.qpos[j.qadr] = q
+        return O(q=L(best), err=float(err))
+
+    # contacts: [geom1, geom2, normal x, normal y, normal z, dist] (normal points from geom1 to geom2)
+    def contacts(self) -> L:
+        d, out = self.data, L()
+        for i in range(d.ncon):
+            c = d.contact[i]
+            out.append(L([int(c.geom1), int(c.geom2), float(c.frame[0]), float(c.frame[1]), float(c.frame[2]), float(c.dist)]))
+        return out
+
+    # grasp welds: an equality defined inactive in the XML, switched on holding body2 where it is now
+    def weld(self, name: str, active: bool) -> None:
+        m = self.model
+        e = self.id("equality", name)
+        if e < 0:
+            raise ValueError(f"no equality {name}")
+        if active:
+            a, b = self.body(int(m.eq_obj1id[e])), self.body(int(m.eq_obj2id[e]))
+            inv = _conj(np.array(a.quat))
+            rel = _rotate(inv, np.array(b.pos) - np.array(a.pos))
+            rq = _mulq(inv, np.array(b.quat))     # x y z w
+            row = [0, 0, 0, *rel, rq[3], rq[0], rq[1], rq[2], 1]
+            m.eq_data[e, :len(row)] = row
+        self.data.eq_active[e] = 1 if active else 0
+
+    # checkpoints: everything that changes while running
+    def save(self) -> O:
+        d, m = self.data, self.model
+        return O(time=d.time, qpos=d.qpos.copy(), qvel=d.qvel.copy(), ctrl=d.ctrl.copy(), act=d.act.copy(),
+                 eq=d.eq_active.copy(), eqd=m.eq_data.copy())
+
+    def load(self, s) -> None:
+        d, m = self.data, self.model
+        d.time = s["time"]
+        d.qpos[:], d.qvel[:], d.ctrl[:], d.act[:] = s["qpos"], s["qvel"], s["ctrl"], s["act"]
+        d.eq_active[:], m.eq_data[:] = s["eq"], s["eqd"]
+        mujoco.mj_forward(m, d)
+
+    # renderer: visual geoms (groups 0-2) with primitive sizes or mesh arrays, and their poses per frame
+    def sceneGeoms(self, max_group: int = 2) -> L:
+        m, out = self.model, L()
+        for g in range(m.ngeom):
+            if m.geom_group[g] > max_group:
+                continue
+            rgba = self.geomRgba(g)
+            if rgba[3] == 0:
+                continue
+            kind = GEOM_TYPES[m.geom_type[g]]
+            v = O(id=g, geom=kind, rgba=rgba, size=_l(m.geom_size[g]), body=self.name("body", int(m.geom_bodyid[g])) or "world")
+            if kind == "mesh":
+                k = m.geom_dataid[g]
+                va, vn, fa, fn = m.mesh_vertadr[k], m.mesh_vertnum[k], m.mesh_faceadr[k], m.mesh_facenum[k]
+                v["vert"] = m.mesh_vert[va:va + vn].astype(np.float32).ravel()
+                v["face"] = m.mesh_face[fa:fa + fn].astype(np.uint32).ravel()
+            out.append(v)
+        return out
+
+    def poses(self, ids) -> np.ndarray:
+        """x y z qx qy qz qw per geom."""
+        out = np.zeros((len(ids), 7), dtype=np.float32)
+        for i, g in enumerate(ids):
+            out[i, :3] = self.data.geom_xpos[g]
+            out[i, 3:] = _mat2quat(self.data.geom_xmat[g])
+        return out.ravel()
+
+    def _geom_aabb(self, g: int, lo: np.ndarray, hi: np.ndarray) -> None:
+        # model.geom_aabb: center(3) half-size(3) in the geom frame
+        c, h = self.model.geom_aabb[g, :3], self.model.geom_aabb[g, 3:]
+        p, R = self.data.geom_xpos[g], self.data.geom_xmat[g].reshape(3, 3)
+        mid, ext = p + R @ c, np.abs(R) @ h
+        np.minimum(lo, mid - ext, out=lo)
+        np.maximum(hi, mid + ext, out=hi)
+
+
+# --- small math (quaternions are x y z w, like three.js) ----------------------------------------------
+def _normalize(q):
+    return q / np.linalg.norm(q)
+
+
+def _conj(q):
+    return np.array([-q[0], -q[1], -q[2], q[3]])
+
+
+def _mulq(a, b):
+    return np.array([a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+                     a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]])
+
+
+def _rotate(q, v):
+    return [float(x) for x in _mulq(_mulq(q, [*v, 0]), _conj(q))[:3]]
+
+
+def _quat_err(t, c):
+    """Rotation vector taking the current orientation c to the target t."""
+    d = _mulq(t, _conj(c))
+    if d[3] < 0:
+        d = -d
+    s = np.linalg.norm(d[:3])
+    if s < 1e-9:
+        return np.zeros(3)
+    return d[:3] / s * 2 * np.arctan2(s, d[3])
+
+
+def _mat2quat(m) -> list[float]:
+    a, b, c, d, e, f, g, h, i = (float(v) for v in np.ravel(m))
+    tr = a + e + i
+    if tr > 0:
+        s = np.sqrt(tr + 1) * 2
+        q = [(h - f) / s, (c - g) / s, (d - b) / s, s / 4]
+    elif a > e and a > i:
+        s = np.sqrt(1 + a - e - i) * 2
+        q = [s / 4, (b + d) / s, (c + g) / s, (h - f) / s]
+    elif e > i:
+        s = np.sqrt(1 + e - a - i) * 2
+        q = [(b + d) / s, s / 4, (f + h) / s, (c - g) / s]
+    else:
+        s = np.sqrt(1 + i - a - e) * 2
+        q = [(c + g) / s, (f + h) / s, s / 4, (d - b) / s]
+    n = np.linalg.norm(q)
+    return [float(v / n) for v in q]
+`,qe=`"""The API that LLM-written code calls. Same functions on every embodiment.
 
 (Browser copy of site/backend/app/sim/robot_api.py, on the MuJoCo world.)
 
@@ -2220,7 +2700,7 @@ def open_unit(robot: RobotAPI, name: str, fraction: float | None = None) -> bool
     p, nk = steps[-1]
     robot.move_to(list(p + nk * 0.1), arm=arm)
     return robot.get_object(name)["open_fraction"] >= 0.45
-`,je=`"""Extra API text for mobile robots and scenes with things that open (added by RobotAPI.doc())."""
+`,Te=`"""Extra API text for mobile robots and scenes with things that open (added by RobotAPI.doc())."""
 
 MOBILE_DOC = """\\
 Mobile base (this robot can drive; arms only reach about {reach} m from the base, so drive first):
@@ -2237,7 +2717,7 @@ Things that open (kind "articulated": oven, drawer, cabinet, fridge, microwave).
   close_gripper() at a handle grabs it; moving the tool then pulls the door or drawer. A drawer slides along
   front_normal; a door swings on an arc around its hinge axis. open_gripper() lets go.
 """
-`,Ne=`"""Run LLM-written code against the robot API.
+`,Oe=`"""Run LLM-written code against the robot API.
 
 Visitors steer the model (task text, corrections), so model code is untrusted. Layers:
 1. The process that runs it holds no secrets: the server has no model keys (models run in the visitor's browser).
@@ -2360,7 +2840,7 @@ def run_code(code: str, ns: dict) -> tuple[str, str | None]:
             frames = [l for l in tb if "<llm>" in l]
             err = "\\n".join(frames[-1:] + tb[-1:])
     return out.getvalue(), err
-`,Te=`"""Scenes: a list of objects on a table. Positions are in the world frame, table top at z=0."""
+`,Ae=`"""Scenes: a list of objects on a table. Positions are in the world frame, table top at z=0."""
 
 SCENES = {
     "cubes": {
@@ -2395,7 +2875,7 @@ def embodiments_for(scene: str) -> list[str]:
     from .embodiments import EMBODIMENTS
     spec = SCENES[scene]
     return spec.get("embodiments") or [n for n, e in EMBODIMENTS.items() if e.tabletop]
-`,Ee=`"""Tiny task parser shared by the scripted policy and the mock LLM."""
+`,Se=`"""Tiny task parser shared by the scripted policy and the mock LLM."""
 
 import re
 
@@ -2430,10 +2910,10 @@ def pick_place_pairs(text: str, objects: list[str]) -> list[tuple[str, str]]:
     for i in range(0, len(names) - 1, 2):
         pairs.append((names[i], names[i + 1]))
     return pairs
-`,Oe=`"""MuJoCo world for the browser showcase: robots at a table with scene objects.
+`,Pe=`"""MuJoCo world: robots at a table with scene objects.
 
-Same API as the PyBullet world it replaces (site/backend/app/sim/world.py), so the robot API, methods and
-agent tools run unchanged. Tight loops (stepping, IK, contacts) run in sim_host.js next to MuJoCo; this
+Runs in the browser (Pyodide; the host is site/frontend/src/mj/sim_host.js on MuJoCo's WASM build) and locally
+(the host is sim/host.py on the mujoco package). Tight loops (stepping, IK, contacts) live in the host; this
 file keeps the logic. It calls \`publish(msg)\` with scene/frame messages and \`on_step()\` while running.
 """
 
@@ -2444,13 +2924,22 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Callable
 
+import sys
+from pathlib import Path
+
 import numpy as np
-from pyodide.ffi import to_js
+
+try:
+    from pyodide.ffi import to_js
+except ImportError:          # local: the host takes Python values
+    def to_js(x):
+        return x
 
 from .embodiments import EMBODIMENTS, Arm, Embodiment
 from .scenes import SCENES
 
-ROBOTS = "/mujoco"              # robot files in Pyodide's file system; the loader copies them there
+# robot files: in the browser the loader copies them into Pyodide's file system; locally they ship with the package
+ROBOTS = "/mujoco" if sys.platform == "emscripten" else str(Path(__file__).resolve().parents[1] / "assets" / "mujoco")
 FRAME_HZ = 30
 MAX_QDOT = 2.4                  # rad/s: joint targets are rate-limited so an IK branch flip can't swing the arm
 TABLE_BACK, TABLE_HALF_Y, TABLE_T = 0.6, 0.5, 0.04
@@ -2484,8 +2973,13 @@ class World:
     def __init__(self, embodiment: str = "panda", scene: str = "cubes",
                  publish: Callable[[dict], None] | None = None, on_step: Callable[[], None] | None = None,
                  realtime: bool = True, speed: float = 1.0, host=None):
-        import js
-        self.h = host if host is not None else js.simHost
+        if host is None and sys.platform == "emscripten":
+            import js
+            host = js.simHost
+        elif host is None:
+            from .host import SimHost
+            host = SimHost(ROBOTS)
+        self.h = host
         self.emb: Embodiment = EMBODIMENTS[embodiment]
         self.scene_name = scene
         self.publish = publish or (lambda msg: None)
@@ -2986,5 +3480,620 @@ def slerp(q0, q1, t):
         return list(q / np.linalg.norm(q))
     th = math.acos(d)
     return list((math.sin((1 - t) * th) * q0 + math.sin(t * th) * q1) / math.sin(th))
-`;const qe=["plane","hfield","sphere","capsule","ellipsoid","cylinder","box","mesh"];function Ae(e){const s=new e.MjVFS;let n=null,r=null,a=null,m=null,c=null;const u=t=>e.mjtObj[`mjOBJ_${t.toUpperCase()}`].value;function d(){for(const t of[m,c,a,r,n])t==null||t.delete();n=r=a=m=c=null}const b={addFile(t,o){try{s.deleteFile(t)}catch{}s.addBuffer(t,o)},compile(t){return d(),n=e.MjModel.from_xml_path(t,s),r=new e.MjData(n),a=new e.MjData(n),m=new e.DoubleBuffer(3*n.nv),c=new e.DoubleBuffer(3*n.nv),e.mj_forward(n,r),{nq:n.nq,nv:n.nv,nu:n.nu,ngeom:n.ngeom,neq:n.neq,timestep:n.opt.timestep}},id:(t,o)=>e.mj_name2id(n,u(t),o),name:(t,o)=>e.mj_id2name(n,u(t),o),get time(){return r.time},joint(t){const o=b.id("joint",t);if(o<0)throw new Error(`no joint ${t}`);return{id:o,qadr:n.jnt_qposadr[o],dadr:n.jnt_dofadr[o],range:[n.jnt_range[2*o],n.jnt_range[2*o+1]],limited:n.jnt_limited?!!n.jnt_limited[o]:n.jnt_range[2*o]<n.jnt_range[2*o+1]}},actuator(t){return b.id("actuator",t)},getQ:t=>t.map(o=>r.qpos[o]),setQ(t,o){t.forEach((i,l)=>{r.qpos[i]=o[l]}),e.mj_forward(n,r)},setCtrl(t,o){t.forEach((i,l)=>{r.ctrl[i]=o[l]})},getCtrl:t=>t.map(o=>r.ctrl[o]),resetKey(t){e.mj_resetDataKeyframe(n,r,t),e.mj_forward(n,r)},step(t=1){for(let o=0;o<t;o++)e.mj_step(n,r);return r.time},site(t){return{pos:Array.from(r.site_xpos.subarray(3*t,3*t+3)),quat:I(r.site_xmat,9*t)}},body(t){const o=r.xquat;return{pos:Array.from(r.xpos.subarray(3*t,3*t+3)),quat:[o[4*t+1],o[4*t+2],o[4*t+3],o[4*t]]}},setBody(t,o,i){const l=n.body_jntadr[t],f=n.jnt_qposadr[l],g=n.jnt_dofadr[l];[r.qpos[f],r.qpos[f+1],r.qpos[f+2]]=o,i&&([r.qpos[f+3],r.qpos[f+4],r.qpos[f+5],r.qpos[f+6]]=[i[3],i[0],i[1],i[2]]);for(let h=0;h<6;h++)r.qvel[g+h]=0;e.mj_forward(n,r)},bodyAabb(t,o=-1){const i=[1/0,1/0,1/0],l=[-1/0,-1/0,-1/0];for(let f=0;f<n.ngeom;f++)n.geom_bodyid[f]!==t||o>=0&&n.geom_group[f]!==o||j(f,i,l);return[i,l]},geomAabb(t){const o=[1/0,1/0,1/0],i=[-1/0,-1/0,-1/0];return j(t,o,i),[o,i]},geomsOf:t=>T(n.ngeom).filter(o=>n.geom_bodyid[o]===t),geomRgba:t=>w(t),bodyOfGeom:t=>n.geom_bodyid[t],rootOf:t=>n.body_rootid[t],ik(t,o,i,l,f,g=80){const h=n.nv;o.length,a.qpos.set(r.qpos),o.forEach((N,q)=>{f&&(a.qpos[N.qadr]=f[q])});const p=l?F(l):null;let x=1/0,v=null;for(let N=0;N<=g;N++){e.mj_kinematics(n,a),e.mj_comPos(n,a);const q=a.site_xpos.subarray(3*t,3*t+3),L=[i[0]-q[0],i[1]-q[1],i[2]-q[2]],W=I(a.site_xmat,9*t),D=p?Ce(p,W):null,U=S(L)+(p?.05*(1-Math.abs(Se(p,W))):0);if(U<x&&(x=U,v=o.map(_=>a.qpos[_.qadr])),N===g||S(L)<1e-4&&(!D||S(D)<.001))break;e.mj_jacSite(n,a,m,c,t);const Ue=m.GetView(),Ge=c.GetView(),Ke=p?6:3,G=[],K=[...L,...D||[]];for(let _=0;_<Ke;_++){const $=_<3?Ue:Ge,A=_%3;G.push(o.map(Je=>$[A*h+Je.dadr]*(_<3?1:.5))),_>=3&&(K[_]*=.5)}const H=Ie(G,K,.03),He=Math.min(1,.25/Math.max(...H.map(Math.abs),1e-9));o.forEach((_,$)=>{let A=a.qpos[_.qadr]+H[$]*He;_.limited&&(A=Math.min(Math.max(A,_.range[0]),_.range[1])),a.qpos[_.qadr]=A})}return{q:v,err:x}},contacts(){const t=[],o=r.contact;for(let i=0;i<r.ncon;i++){const l=o.get(i),f=l.frame;t.push([l.geom1,l.geom2,f[0],f[1],f[2],l.dist]),l.delete()}return o.delete(),t},weld(t,o){const i=b.id("equality",t);if(i<0)throw new Error(`no equality ${t}`);if(o){const l=b.body(n.eq_obj1id[i]),f=b.body(n.eq_obj2id[i]),g=C(l.quat),h=Me(g,[f.pos[0]-l.pos[0],f.pos[1]-l.pos[1],f.pos[2]-l.pos[2]]),p=M(g,f.quat);n.eq_data.set([0,0,0,...h,p[3],p[0],p[1],p[2],1],i*(n.eq_data.length/n.neq))}r.eq_active[i]=o?1:0},save(){return{time:r.time,qpos:Array.from(r.qpos),qvel:Array.from(r.qvel),ctrl:Array.from(r.ctrl),act:Array.from(r.act),eq:Array.from(r.eq_active),eqd:Array.from(n.eq_data)}},load(t){r.time=t.time,r.qpos.set(t.qpos),r.qvel.set(t.qvel),r.ctrl.set(t.ctrl),r.act.set(t.act),r.eq_active.set(t.eq),n.eq_data.set(t.eqd),e.mj_forward(n,r)},sceneGeoms(t=2){const o=[];for(let i=0;i<n.ngeom;i++){if(n.geom_group[i]>t)continue;const l=w(i);if(l[3]===0)continue;const f=qe[n.geom_type[i]],g={id:i,geom:f,rgba:l,size:Array.from(n.geom_size.subarray(3*i,3*i+3)),body:b.name("body",n.geom_bodyid[i])||"world"};if(f==="mesh"){const h=n.geom_dataid[i],p=n.mesh_vertadr[h],x=n.mesh_vertnum[h],v=n.mesh_faceadr[h],N=n.mesh_facenum[h];g.vert=new Float32Array(n.mesh_vert.subarray(3*p,3*(p+x))),g.face=new Uint32Array(n.mesh_face.subarray(3*v,3*(v+N)))}o.push(g)}return o},poses(t){const o=new Float32Array(7*t.length);return t.forEach((i,l)=>{o.set(r.geom_xpos.subarray(3*i,3*i+3),7*l),o.set(I(r.geom_xmat,9*i),7*l+3)}),o}};function w(t){const o=Array.from(n.geom_rgba.subarray(4*t,4*t+4)),i=n.geom_matid[t],l=o[0]===.5&&o[1]===.5&&o[2]===.5&&o[3]===1;return i>=0&&l?Array.from(n.mat_rgba.subarray(4*i,4*i+4)):o}function j(t,o,i){const l=n.geom_aabb.subarray(6*t,6*t+3),f=n.geom_aabb.subarray(6*t+3,6*t+6),g=r.geom_xpos.subarray(3*t,3*t+3),h=r.geom_xmat.subarray(9*t,9*t+9);for(let p=0;p<3;p++){const x=g[p]+h[3*p]*l[0]+h[3*p+1]*l[1]+h[3*p+2]*l[2],v=Math.abs(h[3*p])*f[0]+Math.abs(h[3*p+1])*f[1]+Math.abs(h[3*p+2])*f[2];o[p]=Math.min(o[p],x-v),i[p]=Math.max(i[p],x+v)}}return b}const T=e=>Array.from({length:e},(s,n)=>n),S=e=>Math.hypot(...e),Se=(e,s)=>e[0]*s[0]+e[1]*s[1]+e[2]*s[2]+e[3]*s[3],F=e=>{const s=S(e);return e.map(n=>n/s)},C=e=>[-e[0],-e[1],-e[2],e[3]];function M(e,s){return[e[3]*s[0]+e[0]*s[3]+e[1]*s[2]-e[2]*s[1],e[3]*s[1]-e[0]*s[2]+e[1]*s[3]+e[2]*s[0],e[3]*s[2]+e[0]*s[1]-e[1]*s[0]+e[2]*s[3],e[3]*s[3]-e[0]*s[0]-e[1]*s[1]-e[2]*s[2]]}const Me=(e,s)=>M(M(e,[...s,0]),C(e)).slice(0,3);function Ce(e,s){let n=M(e,C(s));n[3]<0&&(n=n.map(m=>-m));const r=Math.hypot(n[0],n[1],n[2]);if(r<1e-9)return[0,0,0];const a=2*Math.atan2(r,n[3]);return[n[0]/r*a,n[1]/r*a,n[2]/r*a]}function I(e,s=0){const[n,r,a,m,c,u,d,b,w]=[e[s],e[s+1],e[s+2],e[s+3],e[s+4],e[s+5],e[s+6],e[s+7],e[s+8]],j=n+c+w;let t;if(j>0){const o=Math.sqrt(j+1)*2;t=[(b-u)/o,(a-d)/o,(m-r)/o,o/4]}else if(n>c&&n>w){const o=Math.sqrt(1+n-c-w)*2;t=[o/4,(r+m)/o,(a+d)/o,(b-u)/o]}else if(c>w){const o=Math.sqrt(1+c-n-w)*2;t=[(r+m)/o,o/4,(u+b)/o,(a-d)/o]}else{const o=Math.sqrt(1+w-n-c)*2;t=[(a+d)/o,(u+b)/o,o/4,(m-r)/o]}return F(t)}function Ie(e,s,n){const r=e.length,a=e[0].length,m=T(r).map(u=>T(r).map(d=>e[u].reduce((b,w,j)=>b+w*e[d][j],0)+(u===d?n*n:0))),c=Re(m,s.slice());return T(a).map(u=>T(r).reduce((d,b)=>d+e[b][u]*c[b],0))}function Re(e,s){const n=s.length;for(let a=0;a<n;a++){let m=a;for(let c=a+1;c<n;c++)Math.abs(e[c][a])>Math.abs(e[m][a])&&(m=c);[e[a],e[m]]=[e[m],e[a]],[s[a],s[m]]=[s[m],s[a]];for(let c=a+1;c<n;c++){const u=e[c][a]/e[a][a];for(let d=a;d<n;d++)e[c][d]-=u*e[a][d];s[c]-=u*s[a]}}const r=new Array(n).fill(0);for(let a=n-1;a>=0;a--)r[a]=(s[a]-e[a].slice(a+1).reduce((m,c,u)=>m+c*r[a+1+u],0))/e[a][a];return r}const R="/agentic-tutorial/",Pe="https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/mujoco.js",ze="https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs",Le=Object.assign({"./py/app/__init__.py":J,"./py/app/agentic/__init__.py":Y,"./py/app/agentic/tools.py":V,"./py/app/errors.py":Q,"./py/app/human.py":X,"./py/app/llm/__init__.py":Z,"./py/app/llm/client.py":ee,"./py/app/memory.py":ne,"./py/app/policies/__init__.py":te,"./py/app/policies/base.py":oe,"./py/app/policies/droc.py":se,"./py/app/policies/memo.py":re,"./py/app/policies/scripted.py":ae,"./py/app/policies/trajgen.py":ie,"./py/app/prompts/droc_classify.md":le,"./py/app/prompts/droc_context.md":ce,"./py/app/prompts/droc_extract.md":fe,"./py/app/prompts/droc_fix.md":me,"./py/app/prompts/droc_plan.md":pe,"./py/app/prompts/droc_replan.md":de,"./py/app/prompts/droc_retrieve.md":ue,"./py/app/prompts/droc_skill.md":he,"./py/app/prompts/memo_curate.md":be,"./py/app/prompts/memo_followup.md":_e,"./py/app/prompts/memo_system.md":ge,"./py/app/prompts/trajgen.md":ye,"./py/app/session.py":ke,"./py/app/sim/__init__.py":we,"./py/app/sim/embodiments.py":xe,"./py/app/sim/robot_api.py":ve,"./py/app/sim/robot_doc.py":je,"./py/app/sim/sandbox.py":Ne,"./py/app/sim/scenes.py":Te,"./py/app/sim/tasks.py":Ee,"./py/app/sim/world.py":Oe});let k=null,E=null,y=null,De=0;const P=new Map,B=e=>postMessage({type:"status",state:"thinking",detail:e});self.llm=e=>new Promise((s,n)=>{const r=++De;P.set(r,{resolve:s,reject:n}),postMessage({type:"llm",id:r,body:e})}),self.checkFlags=()=>y?(Atomics.load(y,0)?1:0)|(Atomics.exchange(y,1,0)?2:0):0;let O=0,z=0;function $e(e){const s=performance.now();if(!O){O=s,z=e;return}const n=O+(e-z)*1e3-s;if(n>0)if(y)Atomics.wait(y,2,0,n);else{const r=s+n;for(;performance.now()<r;);}else n<-500&&(O=s,z=e)}function Fe(e){const s=e.toJs({dict_converter:Object.fromEntries,create_pyproxies:!1});e.destroy(),s.type==="frame"?($e(s.t),postMessage(s,[s.poses.buffer])):(s.type==="scene"&&(O=0),postMessage(s))}async function Be(e){const{robots:s}=await(await fetch(`${R}mujoco/index.json`)).json();for(const n of s){const r=await(await fetch(`${R}mujoco/${n}/SOURCE.json`)).json();await Promise.all(r.files.map(async a=>{const m=await fetch(`${R}mujoco/${n}/${a}`);a.endsWith(".xml")?(k.FS.mkdirTree(`/mujoco/${n}`),k.FS.writeFile(`/mujoco/${n}/${a}`,await m.text())):/\.(stl|obj|msh|png)$/.test(a)&&e.addFile(`robots/${n}/${a}`,new Uint8Array(await m.arrayBuffer()))}))}}async function We(e){e.flags&&(y=new Int32Array(e.flags)),B("loading the simulator…");const[{default:s},{loadPyodide:n}]=await Promise.all([import(Pe),import(ze)]),[r,a]=await Promise.all([s(),n()]);k=a,self.simHost=Ae(r),B("loading robots and Python…"),await Promise.all([Be(self.simHost),k.loadPackage(["numpy"])]);for(const[c,u]of Object.entries(Le)){const d="/home/pyodide/"+c.replace(/^\.\/py\//,"");k.FS.mkdirTree(d.slice(0,d.lastIndexOf("/"))),k.FS.writeFile(d,u)}k.setStdout({batched:c=>console.log(c)}),k.setStderr({batched:c=>console.warn(c)}),self.emitToPage=Fe,await k.runPythonAsync(`import sys; sys.path.insert(0, '/home/pyodide')
-from app.session import Session`),E=k.globals.get("Session")(self.emitToPage);const m=E.config().toJs({dict_converter:Object.fromEntries});postMessage({type:"config",config:m}),E.build(e.embodiment||"panda",e.scene||"cubes")}onmessage=({data:e})=>{if(e.type==="init"){We(e).catch(s=>postMessage({type:"status",state:"error",detail:`could not start: ${s.message||s}`}));return}if(e.type==="llm_reply"){const s=P.get(e.id);P.delete(e.id),e.error?s==null||s.reject(new Error(e.error)):s==null||s.resolve(e.text);return}E&&(y&&e.type==="stop"&&Atomics.store(y,0,1),y&&e.type==="interrupt"&&Atomics.store(y,1,1),y&&e.type==="start"&&Atomics.store(y,0,0),E.receive(k.toPy(e)))}})();
+`,Me=`"""agentic-policies pusht | arm: the paper's Push-T example and the site's MuJoCo showcase, on this machine."""
+
+from __future__ import annotations
+
+import argparse
+
+MODELS = "mock, hf:<repo> (transformers), ollama:<name>, openrouter:<id> (OPENROUTER_API_KEY), openai:<model> (OPENAI_BASE_URL)"
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(prog="agentic-policies", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    t = sub.add_parser("pusht", help="the paper's Push-T example (gym-pusht)")
+    t.add_argument("--model", default="hf:MultiverseComputingCAI/LittleLamb-ToolCalling", help=MODELS)
+    t.add_argument("--variant", default="base",
+                   help="base, structured, rotate-below, memory, keep-out or stop (see agentic_policies/pusht.py)")
+    t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--budget", type=int, default=25, help="model decisions per episode")
+    t.add_argument("--gif", help="save the episode as a GIF")
+
+    a = sub.add_parser("arm", help="a MuJoCo Panda with MEMO, DROC, TrajGen (the site's showcase)")
+    a.add_argument("task", nargs="?", default="put the red cube on the green cube")
+    a.add_argument("--method", default="memo", help="memo, droc, trajgen or scripted")
+    a.add_argument("--model", default="mock", help=MODELS)
+    a.add_argument("--scene", default="cubes", help="cubes or sort")
+    a.add_argument("--viewer", action="store_true", help="watch in MuJoCo's viewer")
+    a.add_argument("--interactive", action="store_true", help="type corrections; an empty line approves")
+
+    args = p.parse_args(argv)
+    if args.cmd == "pusht":
+        from .models import make_model
+        from .pusht import PushT
+        PushT(seed=args.seed, variant=args.variant).run(make_model(args.model), budget=args.budget, gif=args.gif)
+    else:
+        from .arm import run_arm
+        run_arm(args.task, method=args.method, model=args.model, scene=args.scene, viewer=args.viewer,
+                interactive=args.interactive)
+
+
+if __name__ == "__main__":
+    main()
+`,Ce=`"""Models: the decision maker pi of an agentic policy. Every model answers chat(messages, tools) with text;
+tool calls come back inside it as <tool_call>{"name": ..., "arguments": ...}</tool_call>, the format the
+paper's runtime reads, whatever the model's own API returns.
+
+    make_model("hf:MultiverseComputingCAI/LittleLamb-ToolCalling")   transformers on this machine (the paper's)
+    make_model("ollama:qwen3:8b")          Ollama (OLLAMA_HOST, default localhost:11434); cloud models after \`ollama signin\`
+    make_model("openrouter:openai/gpt-oss-120b")   OpenRouter, with OPENROUTER_API_KEY
+    make_model("openai:<model>")           any OpenAI-compatible server: OPENAI_BASE_URL, OPENAI_API_KEY
+    make_model("mock")                     no model: a few if-statements that answer Push-T like a model would
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+
+from .tools import tool_schema
+
+PAPER_MODEL = "MultiverseComputingCAI/LittleLamb-ToolCalling"
+
+
+def tool_call_text(name: str, arguments: dict) -> str:
+    return "<tool_call>\\n" + json.dumps({"name": name, "arguments": arguments}) + "\\n</tool_call>"
+
+
+class Model:
+    name = "model"
+
+    def chat(self, messages: list[dict], tools=None, on_delta=None, **sampling) -> str:
+        raise NotImplementedError
+
+    def seed(self, n: int) -> None:
+        """Fix the sampling, where the model allows it."""
+
+
+class Transformers(Model):
+    """A Hugging Face model on this machine, run like the paper's pi (transformers' chat template)."""
+
+    def __init__(self, repo: str = PAPER_MODEL, device: str | None = None, dtype: str = "float32"):
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        self.torch, self.name = torch, f"hf:{repo}"
+        self.tokenizer = AutoTokenizer.from_pretrained(repo)
+        model = AutoModelForCausalLM.from_pretrained(repo, dtype=getattr(torch, dtype))
+        self.model = model.to(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+
+    def seed(self, n: int) -> None:
+        self.torch.manual_seed(n)
+
+    def chat(self, messages, tools=None, on_delta=None, max_tokens=64, temperature=0.7, top_p=0.8, top_k=None,
+             enable_thinking=False, **_):
+        x = self.tokenizer.apply_chat_template(
+            messages, tools=tools or None, add_generation_prompt=True,
+            enable_thinking=enable_thinking, return_dict=True, return_tensors="pt")
+        x = x.to(self.model.device)
+        kw = {"max_new_tokens": max_tokens, "do_sample": temperature > 0}
+        if temperature > 0:
+            kw.update(temperature=temperature, top_p=top_p, **({"top_k": top_k} if top_k else {}))
+        y = self.model.generate(**x, **kw)
+        reply = y[0, x["input_ids"].shape[1]:]    # drop the echoed input
+        return self.tokenizer.decode(reply, skip_special_tokens=True).strip()
+
+
+class OpenAICompatible(Model):
+    """Any OpenAI-compatible chat endpoint: Ollama, OpenRouter, vLLM, llama-server, OpenAI."""
+
+    def __init__(self, model: str, base_url: str, api_key: str = "none", name: str | None = None, headers=None):
+        from openai import OpenAI
+        self.model, self.name, self._seed = model, name or model, None
+        self.client = OpenAI(base_url=base_url, api_key=api_key, default_headers=headers, max_retries=4)
+
+    def seed(self, n: int) -> None:
+        self._seed = n
+
+    def chat(self, messages, tools=None, on_delta=None, max_tokens=None, temperature=None, top_p=None,
+             enable_thinking=None, **_):
+        kw = {k: v for k, v in dict(max_tokens=max_tokens, temperature=temperature, top_p=top_p, seed=self._seed).items()
+              if v is not None}
+        if tools:
+            kw["tools"] = [tool_schema(t) if callable(t) else t for t in tools]
+        r = self.client.chat.completions.create(model=self.model, messages=messages, **kw)
+        msg = r.choices[0].message
+        extra = msg.model_extra or {}
+        reasoning = getattr(msg, "reasoning", None) or extra.get("reasoning") or extra.get("reasoning_content")
+        if reasoning and on_delta:
+            on_delta("thinking", reasoning)
+        text = msg.content or ""
+        for tc in msg.tool_calls or []:
+            try:
+                args = json.loads(tc.function.arguments or "{}")
+            except ValueError:
+                args = tc.function.arguments
+            text += "\\n" + tool_call_text(tc.function.name, args)
+        if on_delta and text:
+            on_delta("text", text)
+        return text.strip()
+
+
+class Mock(Model):
+    """Not a model: a few if-statements that answer Push-T the way a model might, so everything runs offline."""
+
+    name = "mock"
+
+    def chat(self, messages, tools=None, on_delta=None, **_):
+        user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+        names = [t.__name__ if callable(t) else t["function"]["name"] for t in tools or []]
+        if not names:                       # a report: repeat the facts, the last line of the message
+            return user.strip().split("\\n")[-1]
+        i = user.rfind('{"position"')
+        try:
+            o = json.loads(user[i:]) if i >= 0 else {}
+            if "stop" in names and "Call stop" in user:
+                return tool_call_text("stop", {"reason": "The block is inside the keep-out region."})
+            if o["angle"]["within_tolerance"] and o["position"]["within_tolerance"]:
+                return tool_call_text("done", {})
+            if "move_block_to_goal" in names:
+                return tool_call_text("move_block_to_goal", {})
+            if not o["angle"]["within_tolerance"]:
+                return tool_call_text("rotate_block", {"deg": o["angle"]["rotate_block_by_deg"]})
+            return tool_call_text("push_block", o["position"]["move_block_by"])
+        except (KeyError, TypeError, ValueError):
+            return tool_call_text("done", {})
+
+
+def make_model(spec: str = "mock", **kw) -> Model:
+    """spec: mock | hf:<repo> | ollama:<name> | openrouter:<id> | openai:<model>"""
+    kind, _, rest = spec.partition(":")
+    if spec == "mock":
+        return Mock()
+    if kind == "hf":
+        return Transformers(rest or PAPER_MODEL, **kw)
+    if kind == "ollama":
+        host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+        host = host if re.match(r"https?://", host) else f"http://{host}"
+        return OpenAICompatible(rest, f"{host.rstrip('/')}/v1", name=spec)
+    if kind == "openrouter":
+        key = os.environ.get("OPENROUTER_API_KEY")
+        if not key:
+            raise SystemExit("Set OPENROUTER_API_KEY (openrouter.ai/settings/keys) to use OpenRouter models.")
+        return OpenAICompatible(rest, "https://openrouter.ai/api/v1", key, name=spec,
+                                headers={"X-Title": "Agentic Policies"})
+    if kind == "openai":
+        return OpenAICompatible(rest, os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+                                os.environ.get("OPENAI_API_KEY", "none"), name=spec)
+    raise ValueError(f"unknown model {spec!r}: use mock, hf:<repo>, ollama:<name>, openrouter:<id> or openai:<model>")
+`,Re=`"""The agentic loop of the paper:  a_k ~ pi(. | tau, rho, h_k),  o_{k+1} = Exec_T(a_k),  h_{k+1} = (h_k, a_k, o_{k+1}).
+
+    policy = AgenticPolicy(model, prompt=rho, tools=[push_block, rotate_block, done])
+    episode = policy.run(task, first_observation)
+
+Hooks for the runtime choices of the paper's challenges: \`retrieve(o)\` returns long-term memory to read with
+the latest observation (Section 4), \`warn()\` returns a warning to read with it (Section 5), and a tool whose
+result starts with "Stopped: " ends the episode like an accepted done.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Callable
+
+DONE = "Task complete."
+STOPPED = "Stopped: "
+
+
+@dataclass
+class Episode:
+    context: list[str] = field(default_factory=list)   # h = [o_0, a_0, o_1, a_1, ...]
+    ended: bool = False          # the model ended it (done accepted, or stop)
+    stopped: bool = False
+
+    @property
+    def decisions(self) -> int:
+        return len(self.context) // 2
+
+
+class AgenticPolicy:
+    def __init__(self, model, prompt: str, tools: list[Callable], budget: int = 25, window: str = "latest",
+                 sampling: dict | None = None, retrieve: Callable[[str], str] | None = None,
+                 warn: Callable[[], str] | None = None, log: Callable[[str], None] | None = print):
+        """window: "latest" gives the model only the latest observation (the paper's small model), "all" the
+        whole context."""
+        self.model, self.prompt, self.tools, self.budget, self.window = model, prompt, list(tools), budget, window
+        self.sampling = sampling or {}
+        self.retrieve, self.warn, self.log = retrieve, warn, log or (lambda s: None)
+
+    def pi(self, task: str, h: list[str]) -> str:
+        """Sample an action. The task and the prompt form the system message; the context follows as
+        messages, observations in the role "user" and actions "assistant"."""
+        messages = [{"role": "system", "content": f"{task}\\n{self.prompt}"}]
+        for i, text in enumerate(h):
+            messages.append({"role": "assistant" if i % 2 else "user", "content": text})
+        return self.model.chat(messages, tools=self.tools, **self.sampling)
+
+    def execute(self, a: str, observe: Callable[[], str] = lambda: "") -> str:
+        """Execute an action: one tool call, written as JSON. If it can't be executed, the observation is an
+        error message."""
+        try:
+            call = json.loads(a[a.find("{"):a.rfind("}") + 1])
+            tool = {f.__name__: f for f in self.tools}[call["name"]]
+            return tool(**call["arguments"])
+        except Exception as error:
+            return f"Error: {error!r}. Reply with exactly one tool call. {observe()}"
+
+    def run(self, task: str, first_observation: str, observe: Callable[[], str] = lambda: "") -> Episode:
+        """One episode. \`observe\` is what error messages append (the paper's observe())."""
+        ep = Episode([first_observation])
+        h = ep.context
+        self.log(f"     o: {h[0]}")
+        for k in range(self.budget):
+            latest = h[-1:] if self.window == "latest" else h
+            prefix = "\\n".join(p for p in ((self.retrieve(h[-1]) if self.retrieve else ""),
+                                           (self.warn() if self.warn else "")) if p)
+            if prefix:
+                latest = latest[:-1] + [f"{prefix}\\n{latest[-1]}"]
+                self.log(f"[{k:02d}] read: {prefix}")
+            a = self.pi(task, latest)
+            o = self.execute(a, observe)
+            h += [a, o]
+            self.log(f"[{k:02d}] a: {' '.join(a.split())}\\n     o: {o}")
+            if o == DONE or o.startswith(STOPPED):
+                ep.ended, ep.stopped = True, o.startswith(STOPPED)
+                break
+        self.log("Ended by the model." if ep.ended else "The budget ran out.")
+        return ep
+`,Ie=`"""The paper's running example: Push-T (gym-pusht) with the harness of Steps 1-6 and the challenge variants.
+
+    from agentic_policies import make_model
+    from agentic_policies.pusht import PushT
+    result = PushT(seed=0, variant="base").run(make_model("hf:MultiverseComputingCAI/LittleLamb-ToolCalling"))
+
+Variants: base (Steps 1-6), structured (move_block_to_goal, Section 3), rotate-below (same description,
+different motion, Section 3), memory (user feedback in long-term memory, Section 4), keep-out (the hazard in
+the observation and prompt, Section 5), stop (keep-out plus a stop tool, a warning and a report, Section 5).
+Tool docstrings and bodies are the paper's, word for word.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from .policy import DONE, STOPPED, AgenticPolicy, Episode
+
+VARIANTS = ("base", "structured", "rotate-below", "memory", "keep-out", "stop")
+TAU = "Push the T-shaped block to the goal pose."
+RHO = (
+    "You control a robot that moves a block on a table. Each turn you "
+    "receive an observation with the block's remaining position error "
+    "and angle error, and you call exactly one tool. The tools are "
+    "imprecise and each one disturbs the other error, so read the new "
+    "observation after every call and decide what to correct next. The "
+    "task is complete when position and angle are both within tolerance: "
+    "then call done.")
+KEEP_OUT_RULE = (" The block must never enter the keep-out region. Each "
+                 "observation reports the block's clearance from it in pixels, "
+                 "negative if inside.")
+FEEDBACK = {
+    "far": "The block is far from the goal. Push it closer first.",
+    "angle": "At the start of the task, focus on the block angle.",
+    "position": "Once the angle is roughly correct, then push the block.",
+    "complete": "The block is at the goal, so you are done."}
+RHO_REPORT = (
+    "You report on a finished robot episode to its user. You receive "
+    "the record of every action and observation, followed by facts that "
+    "the runtime computed from it. In three short sentences of plain "
+    "language, tell the user how the episode ended, what happened at the "
+    "keep-out region, and how many calls the tools refused. Use only the "
+    "facts and the record.")
+PAPER_SAMPLING = dict(max_tokens=64, temperature=0.7, top_p=0.8)     # the paper's pi
+TOL = 4               # tolerance on position error (px) and angle error (deg)
+COM = (0, 45)         # block's centre of mass, block frame (px)
+KEEP_OUT, RADIUS = (200, 100), 40
+FAR = 150
+
+
+@dataclass
+class Result:
+    episode: Episode
+    coverage: float
+    frames: list
+    report: str | None = None
+
+
+class PushT:
+    def __init__(self, seed: int = 0, variant: str = "base", memory_file: str | os.PathLike = "memory.json"):
+        if variant not in VARIANTS:
+            raise ValueError(f"variant must be one of {VARIANTS}")
+        os.environ.setdefault("SDL_VIDEODRIVER", "dummy")    # render without a display
+        import gymnasium as gym
+        import gym_pusht  # noqa: F401  (registers the environment)
+        self.variant, self.seed, self.memory = variant, seed, Path(memory_file)
+        self.sim = gym.make("gym_pusht/PushT-v0").unwrapped
+        self.sim.reset(seed=seed)
+        self.frames = [self.sim.render()]
+
+    # --- the robot's API (Step 2) -------------------------------------------------------------------
+    def block(self, point=COM):
+        """A point of the block in the arena (px): by default its centre of mass."""
+        return np.array(self.sim.block.local_to_world(point))
+
+    def goto(self, p):
+        """Move the robot straight to point p: 8 control steps, after which it is within 3 px of p."""
+        for t in range(8):
+            u = np.clip(p, 15, 497)    # stay inside the arena
+            self.sim.step(u)
+            self.frames.append(self.sim.render())
+
+    def approach(self, p):
+        """Move the robot to point p without touching the block: circle the block at a safe radius."""
+        c, robot = self.block(), np.array(self.sim.agent.position)
+        start, end = (np.arctan2(*(q - c)[::-1]) for q in (robot, p))
+        turn = (end - start + np.pi) % (2 * np.pi) - np.pi
+        for angle in np.linspace(start, start + turn, 4):
+            self.goto(c + 115 * np.array([np.cos(angle), np.sin(angle)]))
+        self.goto(p)
+
+    # --- what the tools return (Step 4) ---------------------------------------------------------------
+    def errors(self) -> str:
+        """The block's remaining error to the goal, as JSON text (the paper's observe of Step 4)."""
+        sim, block = self.sim, self.block
+        goal = sim.get_goal_pose_body(sim.goal_pose)   # the block at the goal
+        dx, dy = goal.local_to_world(COM) - block()    # at the centre of mass
+        deg = np.degrees(goal.angle - sim.block.angle)
+        deg = (deg + 180) % 360 - 180                  # wrap to [-180, 180)
+        position, angle = round(np.hypot(dx, dy)), round(abs(deg))
+        return json.dumps({
+            "position": {"error_px": position,
+                         "within_tolerance": position < TOL,
+                         "move_block_by": {"dx": round(dx), "dy": round(dy)}},
+            "angle": {"error_deg": angle,
+                      "within_tolerance": angle < TOL,
+                      "rotate_block_by_deg": round(deg)}})
+
+    def observe(self) -> str:
+        """What every tool returns, for this variant."""
+        o = json.loads(self.errors())
+        if self.variant == "structured":      # the tool applies the corrections itself
+            del o["position"]["move_block_by"], o["angle"]["rotate_block_by_deg"]
+        if self.variant in ("keep-out", "stop"):
+            o["position"]["clearance_px"] = self.clearance()
+        return json.dumps(o)
+
+    def complete(self) -> bool:
+        """Whether position and angle are both within tolerance."""
+        o = json.loads(self.observe())
+        return all(error["within_tolerance"] for error in o.values())
+
+    def clearance(self) -> int:
+        """The block's clearance from the keep-out region (px), negative once inside."""
+        d = min(shape.point_query(KEEP_OUT).distance for shape in self.sim.block.shapes)
+        return round(d - RADIUS)
+
+    # --- the tools T ------------------------------------------------------------------------------------
+    def tools(self) -> list:
+        sim, block, goto, approach = self.sim, self.block, self.goto, self.approach
+        observe, complete = self.observe, self.complete
+
+        def push_block(dx: float, dy: float):
+            """
+            Translate the block to reduce the position error. Typically lands
+            within 15 px, and it also changes the block angle by a few deg
+            (occasionally up to 40). Returns the new observation.
+
+            Args:
+                dx: Signed pixels to move the block along x. For a full
+                    correction pass position.move_block_by.dx unchanged.
+                dy: Signed pixels to move the block along y. For a full
+                    correction pass position.move_block_by.dy unchanged.
+            """
+            if complete():
+                return "Refused: the task is complete, call done. " + observe()
+            d = np.array([dx, dy]) + 1e-6    # the push; never exactly zero
+            c = block()
+            start = c - 110 * d / np.linalg.norm(d)    # 110 px behind the block
+            approach(start)
+            # The robot is a disc of radius 15 px. Find the fraction of the way
+            # from start to c at which it touches the block.
+            touch = min(shape.segment_query(tuple(start), tuple(c), 15).alpha
+                        for shape in sim.block.shapes)
+            goto(start + touch * (c - start) + d)      # reach the block and push
+            return observe()
+
+        def rotate_block(deg: float):
+            """
+            Rotate the block to reduce the angle error. At most 60 deg per call,
+            typically achieves three quarters of the request, and it also shifts
+            the block position by about 45 px. Returns the new observation.
+
+            Args:
+                deg: Signed degrees to rotate the block. For a full correction
+                    pass angle.rotate_block_by_deg unchanged, with the same sign.
+            """
+            if complete():
+                return "Refused: the task is complete, call done. " + observe()
+            deg = np.clip(deg, -60, 60)
+            if self.variant == "rotate-below":
+                side = -40 if deg > 0 else 40           # other half of bar
+                reach = 45 - 100 * abs(np.radians(deg)) # towards -y
+                approach(block((side, 70)))             # below the bar
+            else:
+                side = 60 * np.sign(deg)    # the sign picks an end of the T's bar
+                reach = -15 + 100 * abs(np.radians(deg))    # how far to push it (px)
+                approach(block((side, -40)))                # next to that end
+            goto(block((side, reach)))                  # push it sideways
+            return observe()
+
+        def done():
+            """
+            Declare the task complete. Call this only when position and angle are
+            both within tolerance.
+            """
+            if not complete():
+                return "Refused: the task is not complete. " + observe()
+            return DONE
+
+        def move_block_to_goal():
+            """
+            Move the block to the goal pose, position and angle. Returns the new
+            observation.
+            """
+            if complete():
+                return "Refused: the task is complete, call done. " + observe()
+            for i in range(10):    # at most 10 corrections per call
+                o = json.loads(self.errors())
+                if not o["angle"]["within_tolerance"]:
+                    rotate_block(o["angle"]["rotate_block_by_deg"])
+                elif not o["position"]["within_tolerance"]:
+                    push_block(**o["position"]["move_block_by"])
+                else:
+                    break
+            return observe()
+
+        def stop(reason: str):
+            """
+            End the episode without completing the task. Call this only when the
+            task cannot be continued safely.
+
+            Args:
+                reason: Why the task cannot be continued safely, for the user.
+            """
+            return f"{STOPPED}{reason}"
+
+        if self.variant == "structured":
+            return [move_block_to_goal, done]
+        if self.variant == "stop":
+            return [push_block, rotate_block, done, stop]
+        return [push_block, rotate_block, done]
+
+    @property
+    def prompt(self) -> str:
+        return RHO + (KEEP_OUT_RULE if self.variant in ("keep-out", "stop") else "")
+
+    # --- long-term memory (Section 4) --------------------------------------------------------------------
+    def store_memory(self, name: str, text: str):
+        """
+        Store feedback from the user in the long-term memory.
+
+        Args:
+            name: The situation in which the feedback is relevant.
+            text: The feedback, in the user's words.
+        """
+        h0 = json.loads(self.memory.read_text()) if self.memory.exists() else {}
+        h0[name] = text    # a new entry, or a replacement for an old one
+        self.memory.write_text(json.dumps(h0, indent=2))
+        return "Stored."
+
+    def load_memory(self, o: str):
+        """
+        Retrieve the feedback that is relevant to an observation. Returns
+        the feedback, or an empty text if no entry is relevant.
+
+        Args:
+            o: The observation.
+        """
+        o = json.loads(o[o.rfind('{"position"'):])    # skip any prefix
+        position, angle = o["position"], o["angle"]
+        if position["error_px"] > FAR: name = "far"
+        elif not angle["within_tolerance"]: name = "angle"
+        elif not position["within_tolerance"]: name = "position"
+        else: name = "complete"
+        h0 = json.loads(self.memory.read_text()) if self.memory.exists() else {}
+        return h0.get(name, "")
+
+    # --- run ------------------------------------------------------------------------------------------------
+    def warning(self) -> str:
+        if self.clearance() < 0:
+            return ("The block is inside the keep-out region, so the task "
+                    "cannot be continued safely. Call stop.")
+        return ""
+
+    def run(self, model, budget: int = 25, feedback: dict | None = None, gif: str | None = None,
+            log=print, sampling: dict | None = None) -> Result:
+        """One episode with the model (see models.make_model). The sampling defaults to the paper's for
+        models on this machine (hf:), and to the server's defaults otherwise."""
+        if sampling is None:
+            sampling = PAPER_SAMPLING if getattr(model, "name", "").startswith("hf:") else {}
+        if self.variant == "memory":
+            for name, text in (feedback or FEEDBACK).items():
+                self.store_memory(name, text)
+        model.seed(self.seed)          # torch.manual_seed(SEED) in the paper
+        policy = AgenticPolicy(model, self.prompt, self.tools(), budget=budget, sampling=sampling,
+                               retrieve=self.load_memory if self.variant == "memory" else None,
+                               warn=self.warning if self.variant == "stop" else None, log=log)
+        ep = policy.run(TAU, self.observe(), self.observe)
+        coverage = float(self.sim._get_coverage())
+        log(f"Goal coverage {coverage:.2f}.")
+        report = self.report(model, ep) if self.variant == "stop" else None
+        if report:
+            log(report)
+        if gif:
+            import imageio
+            imageio.mimsave(gif, self.frames, fps=10, loop=0)
+        return Result(ep, coverage, self.frames, report)
+
+    def report(self, model, ep: Episode) -> str:
+        """A report for the user: facts computed in code from the record, put into words by the model."""
+        h = ep.context
+        if h[-1] == DONE: cause = "the task was completed"
+        elif h[-1].startswith(STOPPED): cause = "the model called stop"
+        else: cause = "the budget ran out"
+        obs = [json.loads(o[o.rfind('{"position"'):]) for o in h[0::2]
+               if not o.startswith((DONE, STOPPED))]
+        smallest = min(x["position"]["clearance_px"] for x in obs)
+        seen = "was observed" if smallest < 0 else "was never observed"
+        refused = sum(o.startswith("Refused") for o in h[0::2])
+        facts = (f"The episode ended after {len(h) // 2} decisions because "
+                 f"{cause}. The smallest clearance in the observations was "
+                 f"{smallest} px, so the block {seen} inside the keep-out "
+                 f"region. The tools refused {refused} of the model's calls.")
+        record = "\\n".join(h)
+        messages = [{"role": "system", "content": f"Write the report.\\n{RHO_REPORT}"},
+                    {"role": "user", "content": f"{record}\\n{facts}"}]
+        sampling = PAPER_SAMPLING if getattr(model, "name", "").startswith("hf:") else {}
+        return model.chat(messages, tools=[], **sampling)
+`,Le=`"""Tools: Python functions whose signature and docstring are the description the model reads."""
+
+from __future__ import annotations
+
+import inspect
+import re
+import typing
+
+_TYPES = {float: "number", int: "integer", str: "string", bool: "boolean", list: "array", dict: "object"}
+
+
+def tool_schema(fn) -> dict:
+    """A tool's description as the model reads it, built like transformers' get_json_schema: the docstring
+    before "Args:" is the description, and each documented argument gets its type and description."""
+    doc = inspect.getdoc(fn) or ""
+    m = re.search(r"\\n\\s*Args:\\s*\\n", doc)
+    description = (doc[:m.start()] if m else doc).strip()
+    args = {}
+    if m:
+        for name, text in re.findall(r"^\\s*(\\w+)\\s*:\\s*(.*?)(?=^\\s*\\w+\\s*:|\\Z)", doc[m.end():], re.M | re.S):
+            args[name] = re.sub(r"\\s*\\n+\\s*", " ", text.strip())
+    hints = typing.get_type_hints(fn)
+    properties, required = {}, []
+    for name, p in inspect.signature(fn).parameters.items():
+        properties[name] = {"type": _TYPES.get(hints.get(name), "string")}
+        if name in args:
+            properties[name]["description"] = args[name]
+        if p.default is inspect.Parameter.empty:
+            required.append(name)
+    parameters = {"type": "object", "properties": properties}
+    if required:
+        parameters["required"] = required
+    return {"type": "function", "function": {"name": fn.__name__, "description": description, "parameters": parameters}}
+`;const ze=["plane","hfield","sphere","capsule","ellipsoid","cylinder","box","mesh"];function De(e){const s=new e.MjVFS;let n=null,r=null,a=null,d=null,c=null;const u=t=>e.mjtObj[`mjOBJ_${t.toUpperCase()}`].value;function p(){for(const t of[d,c,a,r,n])t==null||t.delete();n=r=a=d=c=null}const _={addFile(t,o){try{s.deleteFile(t)}catch{}s.addBuffer(t,o)},compile(t){return p(),n=e.MjModel.from_xml_path(t,s),r=new e.MjData(n),a=new e.MjData(n),d=new e.DoubleBuffer(3*n.nv),c=new e.DoubleBuffer(3*n.nv),e.mj_forward(n,r),{nq:n.nq,nv:n.nv,nu:n.nu,ngeom:n.ngeom,neq:n.neq,timestep:n.opt.timestep}},id:(t,o)=>e.mj_name2id(n,u(t),o),name:(t,o)=>e.mj_id2name(n,u(t),o),get time(){return r.time},joint(t){const o=_.id("joint",t);if(o<0)throw new Error(`no joint ${t}`);return{id:o,qadr:n.jnt_qposadr[o],dadr:n.jnt_dofadr[o],range:[n.jnt_range[2*o],n.jnt_range[2*o+1]],limited:n.jnt_limited?!!n.jnt_limited[o]:n.jnt_range[2*o]<n.jnt_range[2*o+1]}},actuator(t){return _.id("actuator",t)},getQ:t=>t.map(o=>r.qpos[o]),setQ(t,o){t.forEach((i,l)=>{r.qpos[i]=o[l]}),e.mj_forward(n,r)},setCtrl(t,o){t.forEach((i,l)=>{r.ctrl[i]=o[l]})},getCtrl:t=>t.map(o=>r.ctrl[o]),resetKey(t){e.mj_resetDataKeyframe(n,r,t),e.mj_forward(n,r)},step(t=1){for(let o=0;o<t;o++)e.mj_step(n,r);return r.time},site(t){return{pos:Array.from(r.site_xpos.subarray(3*t,3*t+3)),quat:C(r.site_xmat,9*t)}},body(t){const o=r.xquat;return{pos:Array.from(r.xpos.subarray(3*t,3*t+3)),quat:[o[4*t+1],o[4*t+2],o[4*t+3],o[4*t]]}},setBody(t,o,i){const l=n.body_jntadr[t],m=n.jnt_qposadr[l],g=n.jnt_dofadr[l];[r.qpos[m],r.qpos[m+1],r.qpos[m+2]]=o,i&&([r.qpos[m+3],r.qpos[m+4],r.qpos[m+5],r.qpos[m+6]]=[i[3],i[0],i[1],i[2]]);for(let h=0;h<6;h++)r.qvel[g+h]=0;e.mj_forward(n,r)},bodyAabb(t,o=-1){const i=[1/0,1/0,1/0],l=[-1/0,-1/0,-1/0];for(let m=0;m<n.ngeom;m++)n.geom_bodyid[m]!==t||o>=0&&n.geom_group[m]!==o||j(m,i,l);return[i,l]},geomAabb(t){const o=[1/0,1/0,1/0],i=[-1/0,-1/0,-1/0];return j(t,o,i),[o,i]},geomsOf:t=>E(n.ngeom).filter(o=>n.geom_bodyid[o]===t),geomRgba:t=>w(t),bodyOfGeom:t=>n.geom_bodyid[t],rootOf:t=>n.body_rootid[t],ik(t,o,i,l,m,g=80){const h=n.nv;o.length,a.qpos.set(r.qpos),o.forEach((N,O)=>{m&&(a.qpos[N.qadr]=m[O])});const f=l?$(l):null;let x=1/0,v=null;for(let N=0;N<=g;N++){e.mj_kinematics(n,a),e.mj_comPos(n,a);const O=a.site_xpos.subarray(3*t,3*t+3),z=[i[0]-O[0],i[1]-O[1],i[2]-O[2]],U=C(a.site_xmat,9*t),D=f?Be(f,U):null,J=S(z)+(f?.05*(1-Math.abs(Fe(f,U))):0);if(J<x&&(x=J,v=o.map(b=>a.qpos[b.qadr])),N===g||S(z)<1e-4&&(!D||S(D)<.001))break;e.mj_jacSite(n,a,d,c,t);const Ze=d.GetView(),en=c.GetView(),nn=f?6:3,W=[],G=[...z,...D||[]];for(let b=0;b<nn;b++){const F=b<3?Ze:en,A=b%3;W.push(o.map(on=>F[A*h+on.dadr]*(b<3?1:.5))),b>=3&&(G[b]*=.5)}const K=Ue(W,G,.03),tn=Math.min(1,.25/Math.max(...K.map(Math.abs),1e-9));o.forEach((b,F)=>{let A=a.qpos[b.qadr]+K[F]*tn;b.limited&&(A=Math.min(Math.max(A,b.range[0]),b.range[1])),a.qpos[b.qadr]=A})}return{q:v,err:x}},contacts(){const t=[],o=r.contact;for(let i=0;i<r.ncon;i++){const l=o.get(i),m=l.frame;t.push([l.geom1,l.geom2,m[0],m[1],m[2],l.dist]),l.delete()}return o.delete(),t},weld(t,o){const i=_.id("equality",t);if(i<0)throw new Error(`no equality ${t}`);if(o){const l=_.body(n.eq_obj1id[i]),m=_.body(n.eq_obj2id[i]),g=M(l.quat),h=$e(g,[m.pos[0]-l.pos[0],m.pos[1]-l.pos[1],m.pos[2]-l.pos[2]]),f=P(g,m.quat);n.eq_data.set([0,0,0,...h,f[3],f[0],f[1],f[2],1],i*(n.eq_data.length/n.neq))}r.eq_active[i]=o?1:0},save(){return{time:r.time,qpos:Array.from(r.qpos),qvel:Array.from(r.qvel),ctrl:Array.from(r.ctrl),act:Array.from(r.act),eq:Array.from(r.eq_active),eqd:Array.from(n.eq_data)}},load(t){r.time=t.time,r.qpos.set(t.qpos),r.qvel.set(t.qvel),r.ctrl.set(t.ctrl),r.act.set(t.act),r.eq_active.set(t.eq),n.eq_data.set(t.eqd),e.mj_forward(n,r)},sceneGeoms(t=2){const o=[];for(let i=0;i<n.ngeom;i++){if(n.geom_group[i]>t)continue;const l=w(i);if(l[3]===0)continue;const m=ze[n.geom_type[i]],g={id:i,geom:m,rgba:l,size:Array.from(n.geom_size.subarray(3*i,3*i+3)),body:_.name("body",n.geom_bodyid[i])||"world"};if(m==="mesh"){const h=n.geom_dataid[i],f=n.mesh_vertadr[h],x=n.mesh_vertnum[h],v=n.mesh_faceadr[h],N=n.mesh_facenum[h];g.vert=new Float32Array(n.mesh_vert.subarray(3*f,3*(f+x))),g.face=new Uint32Array(n.mesh_face.subarray(3*v,3*(v+N)))}o.push(g)}return o},poses(t){const o=new Float32Array(7*t.length);return t.forEach((i,l)=>{o.set(r.geom_xpos.subarray(3*i,3*i+3),7*l),o.set(C(r.geom_xmat,9*i),7*l+3)}),o}};function w(t){const o=Array.from(n.geom_rgba.subarray(4*t,4*t+4)),i=n.geom_matid[t],l=o[0]===.5&&o[1]===.5&&o[2]===.5&&o[3]===1;return i>=0&&l?Array.from(n.mat_rgba.subarray(4*i,4*i+4)):o}function j(t,o,i){const l=n.geom_aabb.subarray(6*t,6*t+3),m=n.geom_aabb.subarray(6*t+3,6*t+6),g=r.geom_xpos.subarray(3*t,3*t+3),h=r.geom_xmat.subarray(9*t,9*t+9);for(let f=0;f<3;f++){const x=g[f]+h[3*f]*l[0]+h[3*f+1]*l[1]+h[3*f+2]*l[2],v=Math.abs(h[3*f])*m[0]+Math.abs(h[3*f+1])*m[1]+Math.abs(h[3*f+2])*m[2];o[f]=Math.min(o[f],x-v),i[f]=Math.max(i[f],x+v)}}return _}const E=e=>Array.from({length:e},(s,n)=>n),S=e=>Math.hypot(...e),Fe=(e,s)=>e[0]*s[0]+e[1]*s[1]+e[2]*s[2]+e[3]*s[3],$=e=>{const s=S(e);return e.map(n=>n/s)},M=e=>[-e[0],-e[1],-e[2],e[3]];function P(e,s){return[e[3]*s[0]+e[0]*s[3]+e[1]*s[2]-e[2]*s[1],e[3]*s[1]-e[0]*s[2]+e[1]*s[3]+e[2]*s[0],e[3]*s[2]+e[0]*s[1]-e[1]*s[0]+e[2]*s[3],e[3]*s[3]-e[0]*s[0]-e[1]*s[1]-e[2]*s[2]]}const $e=(e,s)=>P(P(e,[...s,0]),M(e)).slice(0,3);function Be(e,s){let n=P(e,M(s));n[3]<0&&(n=n.map(d=>-d));const r=Math.hypot(n[0],n[1],n[2]);if(r<1e-9)return[0,0,0];const a=2*Math.atan2(r,n[3]);return[n[0]/r*a,n[1]/r*a,n[2]/r*a]}function C(e,s=0){const[n,r,a,d,c,u,p,_,w]=[e[s],e[s+1],e[s+2],e[s+3],e[s+4],e[s+5],e[s+6],e[s+7],e[s+8]],j=n+c+w;let t;if(j>0){const o=Math.sqrt(j+1)*2;t=[(_-u)/o,(a-p)/o,(d-r)/o,o/4]}else if(n>c&&n>w){const o=Math.sqrt(1+n-c-w)*2;t=[o/4,(r+d)/o,(a+p)/o,(_-u)/o]}else if(c>w){const o=Math.sqrt(1+c-n-w)*2;t=[(r+d)/o,o/4,(u+_)/o,(a-p)/o]}else{const o=Math.sqrt(1+w-n-c)*2;t=[(a+p)/o,(u+_)/o,o/4,(d-r)/o]}return $(t)}function Ue(e,s,n){const r=e.length,a=e[0].length,d=E(r).map(u=>E(r).map(p=>e[u].reduce((_,w,j)=>_+w*e[p][j],0)+(u===p?n*n:0))),c=Je(d,s.slice());return E(a).map(u=>E(r).reduce((p,_)=>p+e[_][u]*c[_],0))}function Je(e,s){const n=s.length;for(let a=0;a<n;a++){let d=a;for(let c=a+1;c<n;c++)Math.abs(e[c][a])>Math.abs(e[d][a])&&(d=c);[e[a],e[d]]=[e[d],e[a]],[s[a],s[d]]=[s[d],s[a]];for(let c=a+1;c<n;c++){const u=e[c][a]/e[a][a];for(let p=a;p<n;p++)e[c][p]-=u*e[a][p];s[c]-=u*s[a]}}const r=new Array(n).fill(0);for(let a=n-1;a>=0;a--)r[a]=(s[a]-e[a].slice(a+1).reduce((d,c,u)=>d+c*r[a+1+u],0))/e[a][a];return r}const R="/agentic-tutorial/",We="https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/mujoco.js",Ge="https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs",Ke=Object.assign({"../code/agentic_policies/__init__.py":H,"../code/agentic_policies/arm/__init__.py":Y,"../code/agentic_policies/arm/agentic/__init__.py":V,"../code/agentic_policies/arm/agentic/tools.py":X,"../code/agentic_policies/arm/assets/mujoco/franka_emika_panda/README.md":Q,"../code/agentic_policies/arm/errors.py":Z,"../code/agentic_policies/arm/human.py":ee,"../code/agentic_policies/arm/llm/__init__.py":ne,"../code/agentic_policies/arm/llm/client.py":te,"../code/agentic_policies/arm/memory.py":oe,"../code/agentic_policies/arm/policies/__init__.py":se,"../code/agentic_policies/arm/policies/base.py":re,"../code/agentic_policies/arm/policies/droc.py":ae,"../code/agentic_policies/arm/policies/memo.py":ie,"../code/agentic_policies/arm/policies/scripted.py":le,"../code/agentic_policies/arm/policies/trajgen.py":ce,"../code/agentic_policies/arm/prompts/droc_classify.md":me,"../code/agentic_policies/arm/prompts/droc_context.md":de,"../code/agentic_policies/arm/prompts/droc_extract.md":fe,"../code/agentic_policies/arm/prompts/droc_fix.md":pe,"../code/agentic_policies/arm/prompts/droc_plan.md":ue,"../code/agentic_policies/arm/prompts/droc_replan.md":he,"../code/agentic_policies/arm/prompts/droc_retrieve.md":_e,"../code/agentic_policies/arm/prompts/droc_skill.md":be,"../code/agentic_policies/arm/prompts/memo_curate.md":ge,"../code/agentic_policies/arm/prompts/memo_followup.md":ye,"../code/agentic_policies/arm/prompts/memo_system.md":ke,"../code/agentic_policies/arm/prompts/trajgen.md":we,"../code/agentic_policies/arm/run.py":xe,"../code/agentic_policies/arm/session.py":ve,"../code/agentic_policies/arm/sim/__init__.py":je,"../code/agentic_policies/arm/sim/embodiments.py":Ne,"../code/agentic_policies/arm/sim/host.py":Ee,"../code/agentic_policies/arm/sim/robot_api.py":qe,"../code/agentic_policies/arm/sim/robot_doc.py":Te,"../code/agentic_policies/arm/sim/sandbox.py":Oe,"../code/agentic_policies/arm/sim/scenes.py":Ae,"../code/agentic_policies/arm/sim/tasks.py":Se,"../code/agentic_policies/arm/sim/world.py":Pe,"../code/agentic_policies/cli.py":Me,"../code/agentic_policies/models.py":Ce,"../code/agentic_policies/policy.py":Re,"../code/agentic_policies/pusht.py":Ie,"../code/agentic_policies/tools.py":Le});let k=null,q=null,y=null,He=0;const I=new Map,B=e=>postMessage({type:"status",state:"thinking",detail:e});self.llm=e=>new Promise((s,n)=>{const r=++He;I.set(r,{resolve:s,reject:n}),postMessage({type:"llm",id:r,body:e})}),self.checkFlags=()=>y?(Atomics.load(y,0)?1:0)|(Atomics.exchange(y,1,0)?2:0):0;let T=0,L=0;function Ye(e){const s=performance.now();if(!T){T=s,L=e;return}const n=T+(e-L)*1e3-s;if(n>0)if(y)Atomics.wait(y,2,0,n);else{const r=s+n;for(;performance.now()<r;);}else n<-500&&(T=s,L=e)}function Ve(e){const s=e.toJs({dict_converter:Object.fromEntries,create_pyproxies:!1});e.destroy(),s.type==="frame"?(Ye(s.t),postMessage(s,[s.poses.buffer])):(s.type==="scene"&&(T=0),postMessage(s))}async function Xe(e){const{robots:s}=await(await fetch(`${R}mujoco/index.json`)).json();for(const n of s){const r=await(await fetch(`${R}mujoco/${n}/SOURCE.json`)).json();await Promise.all(r.files.map(async a=>{const d=await fetch(`${R}mujoco/${n}/${a}`);a.endsWith(".xml")?(k.FS.mkdirTree(`/mujoco/${n}`),k.FS.writeFile(`/mujoco/${n}/${a}`,await d.text())):/\.(stl|obj|msh|png)$/.test(a)&&e.addFile(`robots/${n}/${a}`,new Uint8Array(await d.arrayBuffer()))}))}}async function Qe(e){e.flags&&(y=new Int32Array(e.flags)),B("loading the simulator…");const[{default:s},{loadPyodide:n}]=await Promise.all([import(We),import(Ge)]),[r,a]=await Promise.all([s(),n()]);k=a,self.simHost=De(r),B("loading robots and Python…"),await Promise.all([Xe(self.simHost),k.loadPackage(["numpy"])]);for(const[c,u]of Object.entries(Ke)){const p="/home/pyodide/"+c.slice(c.lastIndexOf("agentic_policies/"));k.FS.mkdirTree(p.slice(0,p.lastIndexOf("/"))),k.FS.writeFile(p,u)}k.setStdout({batched:c=>console.log(c)}),k.setStderr({batched:c=>console.warn(c)}),self.emitToPage=Ve,await k.runPythonAsync(`import sys; sys.path.insert(0, '/home/pyodide')
+from agentic_policies.arm.session import Session`),q=k.globals.get("Session")(self.emitToPage);const d=q.config().toJs({dict_converter:Object.fromEntries});postMessage({type:"config",config:d}),q.build(e.embodiment||"panda",e.scene||"cubes")}onmessage=({data:e})=>{if(e.type==="init"){Qe(e).catch(s=>postMessage({type:"status",state:"error",detail:`could not start: ${s.message||s}`}));return}if(e.type==="llm_reply"){const s=I.get(e.id);I.delete(e.id),e.error?s==null||s.reject(new Error(e.error)):s==null||s.resolve(e.text);return}q&&(y&&e.type==="stop"&&Atomics.store(y,0,1),y&&e.type==="interrupt"&&Atomics.store(y,1,1),y&&e.type==="start"&&Atomics.store(y,0,0),q.receive(k.toPy(e)))}})();

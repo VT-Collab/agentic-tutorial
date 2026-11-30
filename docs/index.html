@@ -5,15 +5,30 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Agentic Policies</title>
-  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/home-Gb6yncv9.css">
+  <meta name="description" content="A tutorial on agentic policies: an off-the-shelf model plus a harness that connects it to a robot." />
+  <script type="module" crossorigin src="/agentic-tutorial/assets/home-BtYsFK5X.js"></script>
+  <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/modulepreload-polyfill-B5Qt9EMX.js">
+  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/home-KtF5lkmY.css">
 </head>
 <body>
-  <main>
-    <h1>Agentic Policies</h1>
-    <p class="lede">
-      An off-the-shelf language model plus a harness that connects it to a robot. The model acts in a closed loop:
-      it decides what to sense or how to move, sees the result, and decides again. No robot data, no training.
-    </p>
+  <header class="hero">
+    <div class="wrap">
+      <p class="eyebrow">A tutorial</p>
+      <h1>Agentic Policies</h1>
+      <p class="lede">
+        An off-the-shelf language model plus a harness that connects it to a robot. The model acts in a closed
+        loop: it decides what to sense or how to move, sees the result, and decides again. No robot data, no training.
+      </p>
+      <p class="authors">Benjamin A. Christie, Simon Stepputtis, Dylan P. Losey &middot; Virginia Tech</p>
+      <div class="actions">
+        <a class="btn primary" href="tutorial/">Start the tutorial</a>
+        <a class="btn" href="showcase/">Open the showcase</a>
+        <a class="btn" href="https://github.com/VT-Collab/agentic-tutorial/tree/main/code">Code</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
     <svg class="loop" viewBox="0 0 640 190" role="img" aria-label="The loop: the model writes an action, the robot's tools run it, the observation returns to the model's context">
       <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f09100"/></marker></defs>
       <rect x="20" y="55" width="170" height="80" rx="12" class="node"/>
@@ -25,19 +40,57 @@
       <path d="M450,118 C340,160 300,160 190,118" class="edge" marker-end="url(#arr)"/>
       <text x="320" y="182" class="e">observation oₖ₊₁ → context h</text>
     </svg>
+
     <div class="cards">
       <a class="card" href="tutorial/">
-        <h2>Tutorial</h2>
-        <p>Build an agentic policy from scratch in your browser, one small cell at a time.</p>
-        <span>Start →</span>
+        <div class="pic pusht"><img src="img/pusht.svg" alt="Push-T: a robot disc, a T-shaped block and its green goal pose" /></div>
+        <div class="body">
+          <h2>Tutorial</h2>
+          <p>Build the paper's Push-T policy step by step, then take on grounding, learning and safety. Runs in your browser.</p>
+          <span>Start &rarr;</span>
+        </div>
       </a>
       <a class="card" href="showcase/">
-        <h2>Showcase</h2>
-        <p>Watch TrajGen, MEMO and DROC run a robot arm in your browser. Interrupt and correct them.</p>
-        <span>Open →</span>
+        <div class="pic"><img src="img/showcase.webp" alt="A Franka Panda arm at a table with blocks and bowls" /></div>
+        <div class="body">
+          <h2>Showcase</h2>
+          <p>Watch MEMO, DROC and TrajGen run a robot arm in MuJoCo. Interrupt and correct them.</p>
+          <span>Open &rarr;</span>
+        </div>
+      </a>
+      <a class="card" href="https://github.com/VT-Collab/agentic-tutorial/tree/main/code">
+        <div class="pic term"><pre><span class="p">$</span> agentic-policies pusht --seed 0
+Ended by the model.
+Goal coverage 0.98.
+<span class="p">$</span> agentic-policies arm --viewer
+done
+relations: ..., on(red cube, green cube)</pre></div>
+        <div class="body">
+          <h2>Code</h2>
+          <p>A Python package with the agentic loop, Push-T and the arm. Use your own models and robots.</p>
+          <span>GitHub &rarr;</span>
+        </div>
       </a>
     </div>
-    <footer>VT Collab</footer>
+
+    <section class="local">
+      <h2>Run it on your machine</h2>
+      <div class="cmd">
+        <div class="bar"><span>Python 3.10+</span><button id="copy" type="button">Copy</button></div>
+        <pre id="install">pip install "agentic-policies[all] @ git+https://github.com/VT-Collab/agentic-tutorial#subdirectory=code"
+agentic-policies pusht --seed 0
+agentic-policies arm "put the red cube on the green cube" --viewer</pre>
+      </div>
+      <p class="models">Models: LittleLamb and other Hugging Face models on your GPU, Ollama, OpenRouter, or any OpenAI-compatible server.</p>
+    </section>
   </main>
+
+  <footer>
+    <div class="wrap">
+      <img src="img/collab-logo.png" alt="Collab" />
+      <img src="img/tea-logo.png" alt="TEA Lab" />
+      <p>Collaborative Robotics Lab and Thinking Embodied Agents Lab, Virginia Tech</p>
+    </div>
+  </footer>
 </body>
 </html>

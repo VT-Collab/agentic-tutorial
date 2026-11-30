@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="84 112 432 270" preserveAspectRatio="xMidYMid meet">
+<rect width="512" height="512" fill="#fff"/>
+
+<g id="goal"><polygon points="213.6,213.6 298.4,298.4 277.2,319.6 192.4,234.8" fill="#90ee90"/><polygon points="224.2,266.6 245.4,287.8 181.8,351.5 160.5,330.2" fill="#90ee90"/></g>
+<g id="robot"><circle cx="390" cy="304" r="15" fill="#4169e1"/><circle cx="390" cy="304" r="11" fill="#4e7eff"/></g>
+<g id="block"><polygon points="299.6,283.8 183.5,253.2 191.2,224.2 307.2,254.8" fill="#8fa3b8" stroke="#778899" stroke-width="4" stroke-linejoin="round"/><polygon points="263.7,243.3 234.7,235.7 257.6,148.7 286.6,156.3" fill="#8fa3b8" stroke="#778899" stroke-width="4" stroke-linejoin="round"/></g>
+</svg>

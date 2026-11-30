@@ -34,6 +34,21 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## main = static site + Python package (2026-11-30)
+`code/` is a pip package, `agentic-policies` (import agentic_policies), linked from the homepage.
+- [x] Browser engine moved to code/agentic_policies/arm; robot files to arm/assets/mujoco; the site loads both from
+      code/ (Vite alias @code, public/mujoco symlink, compose mounts ../code at /code)
+- [x] arm/sim/host.py: Python port of sim_host.js on mujoco==3.17.0; world.py runs unchanged in both
+- [x] Core: models.py (mock, hf:, ollama:, openrouter:, openai:; tool calls always come back as <tool_call> text),
+      tools.py (docstring -> schema), policy.py (AgenticPolicy: the paper's loop, retrieve/warn hooks, stop)
+- [x] pusht.py: the paper's harness on gym-pusht, variants base/structured/rotate-below/memory/keep-out/stop; CLI
+- [x] arm/run.py: local runner (terminal corrections, MuJoCo viewer); CLI `agentic-policies arm`
+- [x] Tests: code/tests 10 pass (mock). `agentic-policies pusht --seed 0` with LittleLamb on GPU = the paper's
+      seed-0 run call for call (11 calls, 0.98). Fresh non-editable install in python:3.12-slim: CLI runs, assets ship
+- [x] Site checked as Pages serves it (showcase runs the package's Python); dev server serves code/ too
+- [x] Homepage: hero, loop, three cards with images (Push-T start, MuJoCo showcase, terminal), install block, logos
+- [ ] Push main; Ben: Pages from main /docs; a LICENSE for the repo/package (none yet)
+
 ## Branch static (2026-11-30): GitHub Pages, no backend
 Worktree ../agentic-policies-static. Everything runs in the visitor's browser: tutorial (Pyodide), showcase on the
 MuJoCo engine (Panda; cubes and sort scenes; MEMO, DROC, TrajGen, scripted), models from models.js (Qwen3-4B on

@@ -7,6 +7,7 @@ services:
     volumes:
       - ./frontend:/app
       - /app/node_modules
+      - ../code:/code:ro      # the package: the showcase's Python and robot files (/app/../../code)
     ports:
       - "5173:5173"
 

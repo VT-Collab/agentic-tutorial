@@ -1,7 +1,7 @@
-"""MuJoCo world for the browser showcase: robots at a table with scene objects.
+"""MuJoCo world: robots at a table with scene objects.
 
-Same API as the PyBullet world it replaces (site/backend/app/sim/world.py), so the robot API, methods and
-agent tools run unchanged. Tight loops (stepping, IK, contacts) run in sim_host.js next to MuJoCo; this
+Runs in the browser (Pyodide; the host is site/frontend/src/mj/sim_host.js on MuJoCo's WASM build) and locally
+(the host is sim/host.py on the mujoco package). Tight loops (stepping, IK, contacts) live in the host; this
 file keeps the logic. It calls `publish(msg)` with scene/frame messages and `on_step()` while running.
 """
 
@@ -12,13 +12,22 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Callable
 
+import sys
+from pathlib import Path
+
 import numpy as np
-from pyodide.ffi import to_js
+
+try:
+    from pyodide.ffi import to_js
+except ImportError:          # local: the host takes Python values
+    def to_js(x):
+        return x
 
 from .embodiments import EMBODIMENTS, Arm, Embodiment
 from .scenes import SCENES
 
-ROBOTS = "/mujoco"              # robot files in Pyodide's file system; the loader copies them there
+# robot files: in the browser the loader copies them into Pyodide's file system; locally they ship with the package
+ROBOTS = "/mujoco" if sys.platform == "emscripten" else str(Path(__file__).resolve().parents[1] / "assets" / "mujoco")
 FRAME_HZ = 30
 MAX_QDOT = 2.4                  # rad/s: joint targets are rate-limited so an IK branch flip can't swing the arm
 TABLE_BACK, TABLE_HALF_Y, TABLE_T = 0.6, 0.5, 0.04
@@ -52,8 +61,13 @@ class World:
     def __init__(self, embodiment: str = "panda", scene: str = "cubes",
                  publish: Callable[[dict], None] | None = None, on_step: Callable[[], None] | None = None,
                  realtime: bool = True, speed: float = 1.0, host=None):
-        import js
-        self.h = host if host is not None else js.simHost
+        if host is None and sys.platform == "emscripten":
+            import js
+            host = js.simHost
+        elif host is None:
+            from .host import SimHost
+            host = SimHost(ROBOTS)
+        self.h = host
         self.emb: Embodiment = EMBODIMENTS[embodiment]
         self.scene_name = scene
         self.publish = publish or (lambda msg: None)

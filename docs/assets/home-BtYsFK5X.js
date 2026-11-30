@@ -1,0 +1,1 @@
+import"./modulepreload-polyfill-B5Qt9EMX.js";const t=document.getElementById("copy");t.onclick=async()=>{try{await navigator.clipboard.writeText(document.getElementById("install").textContent),t.textContent="Copied"}catch{t.textContent="Select and copy"}setTimeout(()=>{t.textContent="Copy"},1500)};

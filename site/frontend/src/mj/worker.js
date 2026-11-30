@@ -1,11 +1,12 @@
-// The browser showcase's simulation, one per visitor: MuJoCo for the physics, Pyodide for the methods,
-// robot API and world logic (py/app). It speaks the same messages the backend's WebSocket did.
+// The showcase's simulation, one per visitor: MuJoCo for the physics, Pyodide for the methods, robot API and
+// world logic. The Python is the package in code/ (agentic_policies.arm), the same code people run locally.
 import { createHost } from "./sim_host.js";
 
 const BASE = import.meta.env.BASE_URL;      // the site's path: "/" locally, "/<repo>/" on GitHub Pages
 const MUJOCO = "https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/mujoco.js";
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs";
-const SOURCES = import.meta.glob("./py/**/*.{py,md}", { query: "?raw", import: "default", eager: true });
+const SOURCES = import.meta.glob(["@code/agentic_policies/*.py", "@code/agentic_policies/arm/**/*.{py,md}"],
+  { query: "?raw", import: "default", eager: true });
 
 let py = null;
 let session = null;
@@ -80,14 +81,14 @@ async function init(msg) {
   status("loading robots and Python…");
   await Promise.all([loadRobots(self.simHost), py.loadPackage(["numpy"])]);
   for (const [path, text] of Object.entries(SOURCES)) {
-    const dst = "/home/pyodide/" + path.replace(/^\.\/py\//, "");
+    const dst = "/home/pyodide/" + path.slice(path.lastIndexOf("agentic_policies/"));
     py.FS.mkdirTree(dst.slice(0, dst.lastIndexOf("/")));
     py.FS.writeFile(dst, text);
   }
   py.setStdout({ batched: (t) => console.log(t) });
   py.setStderr({ batched: (t) => console.warn(t) });
   self.emitToPage = emit;
-  await py.runPythonAsync("import sys; sys.path.insert(0, '/home/pyodide')\nfrom app.session import Session");
+  await py.runPythonAsync("import sys; sys.path.insert(0, '/home/pyodide')\nfrom agentic_policies.arm.session import Session");
   session = py.globals.get("Session")(self.emitToPage);
   const config = session.config().toJs({ dict_converter: Object.fromEntries });
   postMessage({ type: "config", config });
