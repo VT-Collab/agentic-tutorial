@@ -34,6 +34,24 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## Paper figures (planned 2026-11-30; make them after the showcase is finished)
+Ben: all four figures, short captions, keep a paste guide (claude_work/paste_guide.md) of every insertion and text
+change; he edits the .tex himself. Figures as editable SVG (Palatino, orange accent) + PDF for LaTeX.
+1. fig:front (Introduction cites it; undefined in the .tex): Push-T seed 0 start, labelled robot / T-block / goal;
+   maybe a second panel with the finished state.
+2. Seed-0 episode (Step 6): ~6 panels from the paper's own run (claude_work/paper_check/runs/gpu/base/seed00 in the
+   ex-arc worktree: 11 decisions, 0.98), robot path per panel, tool call underneath. NOT the browser run in
+   claude_work/paper_figures/pusht_seed0 (a different episode).
+3. Keep-out (Section 5): region on the arena; block 27 px inside after the first rotation (centre of mass outside);
+   the stop variant ending there. Seed 0, paper's run (runs/gpu/hazard and stop_report).
+4. Try it yourself (Section 6): 2x2 robots from the finished showcase + one screenshot with the tools panel open.
+   Caption: site URL (collab.me.vt.edu/agentic-tutorial/) and the pip install line; fills both "link to come".
+Text edits for the paste guide: the two links; runs used a CUDA GPU; soften prose around the tool docstrings'
+claims (push "within 15 px" holds 58%, rotate shift ~13 px not 45); "63 of 72" raw-record reports have no printed
+code; Code/ docstrings name files not in the zip; memory script's load_memory differs from the .tex; Section 6
+typos ("thee model", "though connected devices in found", "Projects like ... lets", "its designs" -> "it designs",
+"what to house"). Details: claude_work/paper_check/results_gpu.md (ex-arc worktree).
+
 ## More robots in the MuJoCo showcase (2026-11-30)
 Ben picked: bimanual (Piper x2, YAM x2, ALOHA) and G1 + mobile kitchen. Each robot: vendored from Menagerie
 @370c43965323 (licenses ok), an Embodiment, and a scripted pick-and-place test (cubes and sort) locally
@@ -51,10 +69,31 @@ Ben picked: bimanual (Piper x2, YAM x2, ALOHA) and G1 + mobile kitchen. Each rob
       the MEMO-agentic tools removed from the package and the site; scripted kept for tests. CLI: --skills, several
       tasks per session. Mock plays the policy (execute, save_skill, reuse). Worker fetches robot files per robot.
       Tests 19 pass; browser: YAM saved put_on in task 1 and called it as a tool in task 2.
-- [ ] G1 with hands at the table (grasp: weld when the hand closes on the object, as the PyBullet version did)
-- [ ] Kitchen in MuJoCo (port site/backend kitchen.py from ex-arc: units with hinges/drawers, YCB objects) +
-      TidyBot (mobile base + Kinova + Robotiq) + G1; go_to / move_base; open_unit
-- [ ] Site: robot picker, scenes; rebuild docs; Pages-style test; screenshots for the paper
+- [x] G1 with hands at the table: pelvis fixed (free joint dropped), hands attach what they close on (no finger
+      contact; hand subtree doesn't collide), per-arm shoulder as its base. cubes and sort pass.
+- [x] Kitchen in MuJoCo (arm/sim/kitchen.py, same sizes as the PyBullet one): oven (bottom hinge), top drawer,
+      cabinet, microwave, fridge as hinge/slide units; island, counter, back wall; coloured primitives for the YCB
+      objects. A handle grasp is a connect (ball joint) at the tool point, so the gripper keeps its orientation
+      while the door turns (host.weld got a point argument, py and js). Base: x/y/yaw position actuators, BFS path
+      on a 5 cm grid (only geometry below the base's height counts), go_to parks in front (beside swinging doors,
+      15 cm in from a counter edge, clear of things on it; the holding arm faces the target).
+      TidyBot: Kinova on a 0.4 m riser (from the stock 0.335 m mount it can't point down at a 0.9 m counter),
+      home pose 0.35 m ahead at 1 m. G1: planar joints instead of the free joint, leg swing while driving.
+      Mobile drawers open by backing the base up. Tall objects are grasped 3.5 cm below the top.
+      Agentic policy in the kitchen: go_to tool, prompt says kitchen/floor. Mock opens units.
+      Geometry changed from the PyBullet kitchen so both robots can open everything: a wall oven in a tall unit
+      (door 0.72-1.24 m, handle 1.16 m; the G1 can't reach below ~0.7 m), a 0.4 m cabinet (a 0.6 m door swung
+      into TidyBot's base) with a 0.7 m drawer unit, island 0.25 m further back (TidyBot backs up to pull the
+      drawer). Beside a narrow low door the base parks clear of its sweep; a swung door blocks only its slab
+      in path planning. The gripper approaches a handle along the line from the base (<= 60 deg off the front).
+      move_tcp: if the straight line leaves the IK branch but the goal solves, finish in joint space.
+      go_to tucks free arms before driving.
+      Results (fresh world, mock or scripted): TidyBot and G1 each 5/5 pick-place and open drawer, cabinet,
+      fridge, oven, microwave. Chained in one session, open doors/drawers can block a later stance (e.g. the
+      open drawer under the coffee can). Tests: 35 pass.
+- [x] Site: kitchen in the scene picker (TidyBot, G1); docs rebuilt; Pages-style test: mock runs apple->bowl
+      and the drawer on TidyBot, the fridge on G1
+- [ ] Screenshots for the paper (with the figures below)
 
 ## main = static site + Python package (2026-11-30)
 `code/` is a pip package, `agentic-policies` (import agentic_policies), linked from the homepage.

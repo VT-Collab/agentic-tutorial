@@ -14,7 +14,7 @@ import math
 import numpy as np
 
 from .robot_doc import ARTICULATED_DOC, MOBILE_DOC
-from .world import ArmState, World, quat_from_euler
+from .world import ArmState, World
 
 API_DOC = """\
 Robot API (call as `robot.<fn>`). World frame: +x forward (away from the robot's start), +y left, +z up, {zero}. Units: meters, radians.
@@ -24,7 +24,7 @@ Robot API (call as `robot.<fn>`). World frame: +x forward (away from the robot's
   On two-armed robots each arm reaches mostly its own side: to move an object across, set it down in the middle and use the other arm.
 - robot.objects() -> list of object names in the scene.
 - robot.get_object(name) -> {name, position [x,y,z] (center; for containers the bottom center), yaw, dimensions [dx,dy,dz], top_z,
-  grasp_point [x,y,z] (where to close the fingers; differs from position for curved objects), grasp_yaw, container}.
+  grasp_point [x,y,z] (where to close the fingers: the center, or near the top of a tall object), grasp_yaw, container}.
 - robot.get_state(arm=None) -> {arm, tcp_position, holding, gripper, arms: {name: {tcp_position, holding}}}.
 - robot.move_to(xyz, arm=None): move the tool point in a straight line to [x, y, z], keeping orientation. Returns True if reached.
 - robot.top_grasp(yaw=0.0, arm=None): point the tool straight down, fingers closing along world direction `yaw`.
@@ -33,7 +33,7 @@ Robot API (call as `robot.<fn>`). World frame: +x forward (away from the robot's
 - robot.close_gripper(arm=None): grasp the object at the tool point. Returns its name, or None.
 - robot.home(arm=None): return one arm (or all) to the start pose.
 `arm` is optional: without it the arm holding something keeps going, otherwise the arm nearest the target is used.
-The tool point must be at the object's center height (or its top for suction) to grasp it.
+The tool point must be at the object's grasp_point (or its top for suction) to grasp it.
 Place objects by moving above the target, lowering until the held object is just above the surface, then opening.
 `math` and `np` are available. Use print() to report what you observe.
 """
@@ -135,7 +135,7 @@ class RobotAPI:
         a = self._arm(arm)
         if not a.spec.orient:
             return True
-        quat = quat_from_euler([0.0, math.pi / 2 + float(pitch), float(yaw)])
+        quat = self._w.side_quat(a, float(yaw), float(pitch))
         self._yaw = None
         return self._w.move_tcp(a, self._w.tcp_pose(a)[0], quat)
 
@@ -148,10 +148,23 @@ class RobotAPI:
     def go_to(self, name: str, standoff: float | None = None) -> bool:
         if not self._w.mobile:
             return True
-        pose = self._w.stand_point(name, standoff)
+        w = self._w
+        pose = w.stand_point(name, standoff)
         if pose is None:
             print(f"go_to: WARNING no free spot in front of {name}")
             return False
+        for a in w.arms.values():          # tuck free arms before driving
+            if not a.attached:
+                w.move_joints(a, a.home)
+        holder = next((a for a in w.arms.values() if a.attached), None)
+        if holder is not None and len(w.arms) > 1:     # step aside so the arm holding something faces the target
+            bx, by, byaw = w.base_pose
+            dx, dy = w.arm_base_xy(holder) - np.array([bx, by])
+            side = -math.sin(byaw) * dx + math.cos(byaw) * dy
+            x, y, yaw = pose
+            shifted = (x + math.sin(yaw) * side, y - math.cos(yaw) * side, yaw)
+            if w.move_base(*shifted)[0]:
+                return True
         return self.move_base(*pose)
 
     def open_gripper(self, arm: str | None = None) -> None:
@@ -173,6 +186,8 @@ class RobotAPI:
 
 def pick_and_place(robot: RobotAPI, obj: str, target: str) -> bool:
     """Reference skill used by the scripted policy. Mirrors the mock LLM's code (llm/client.py)."""
+    if robot.get_state()["mobile"]:      # drive to each; the arm nearest the object once there
+        return _move(robot, obj, target, None)
     o, t = robot.get_object(obj), robot.get_object(target)
     first, second = robot.best_arm([o["position"]]), robot.best_arm([t["position"]])
     if first == second:
@@ -192,11 +207,12 @@ def _free_spot(robot: RobotAPI, x: float, z: float = 0.0) -> list[float]:
     return [x, 0.0, z]
 
 
-def _move(robot: RobotAPI, obj: str, target, arm: str) -> bool:
+def _move(robot: RobotAPI, obj: str, target, arm: str | None) -> bool:
     """Pick obj and put it on target (an object name, or a table point [x, y, 0])."""
     if robot.get_state()["mobile"]:
         robot.go_to(obj)
     o = robot.get_object(obj)
+    arm = arm or robot.best_arm([o["position"]])
     x, y, z = o["grasp_point"]
     robot.move_to([x, y, z + 0.1], arm=arm)
     robot.open_gripper(arm=arm)
@@ -211,10 +227,13 @@ def _move(robot: RobotAPI, obj: str, target, arm: str) -> bool:
             robot.go_to(target)
         t = robot.get_object(target)
         tx, ty, _ = t["position"]
+        if t["kind"] == "surface" and robot.get_state()["mobile"]:    # a counter: the spot in front of the robot
+            b, half = robot.get_state()["base"], [d / 2 - 0.15 for d in t["dimensions"][:2]]
+            tx, ty = (min(max(b[k], t["position"][k] - half[k]), t["position"][k] + half[k]) for k in (0, 1))
         base = t["position"][2] + 0.02 if t["container"] else t["top_z"] + 0.01
     else:
         tx, ty, base = target[0], target[1], target[2] + 0.005
-    place_z = base + o["dimensions"][2] / 2 + (o["dimensions"][2] / 2 if suction else 0)
+    place_z = base + (o["dimensions"][2] if suction else z - (o["top_z"] - o["dimensions"][2]))   # held this high above its bottom
     robot.move_to([tx, ty, place_z + 0.08], arm=arm)
     robot.move_to([tx, ty, place_z], arm=arm)
     robot.open_gripper(arm=arm)
@@ -223,34 +242,37 @@ def _move(robot: RobotAPI, obj: str, target, arm: str) -> bool:
 
 
 def open_unit(robot: RobotAPI, name: str, fraction: float | None = None) -> bool:
-    """Reference skill: grab the handle, pull a drawer straight out or swing a door around its hinge."""
+    """Reference skill: grab the handle, pull a drawer straight out or swing a door around its hinge.
+    The grasp holds the handle at a point, so the door can turn while the gripper keeps its orientation."""
     if robot.get_state()["mobile"]:
         robot.go_to(name)
     o = robot.get_object(name)
     h, n = np.array(o["handle"]), np.array(o["front_normal"])
     arm = robot.best_arm([o["handle"]])
-    yaw0 = math.atan2(-n[1], -n[0])
+    yaw = math.atan2(-n[1], -n[0])
+    if robot.get_state()["mobile"]:     # point along the line from the base, up to 60 deg off the front: easier to reach
+        b = robot.get_state()["base"]
+        off = (math.atan2(h[1] - b[1], h[0] - b[0]) - yaw + math.pi) % (2 * math.pi) - math.pi
+        yaw += max(-1.05, min(1.05, off))
+    d = np.array([-math.cos(yaw), -math.sin(yaw), 0.0])
     robot.open_gripper(arm=arm)
-    robot.move_to(list(h + n * 0.15), arm=arm)
-    robot.side_grasp(yaw0, arm=arm)
-    robot.move_to(list(h + n * 0.15), arm=arm)
+    robot.side_grasp(yaw, arm=arm)    # turn the gripper first: pointing down it can't get close
+    robot.move_to(list(h + d * 0.15), arm=arm)
     robot.move_to(list(h), arm=arm)
     if robot.close_gripper(arm=arm) != name:
         return False
-    fraction = fraction or (0.8 if o["joint"] == "prismatic" else 0.6)   # doors: far enough to reach inside
-    q = o["open_limit"] * fraction
+    q = o["open_limit"] * (fraction or (0.8 if o["joint"] == "prismatic" else 0.6))   # doors: far enough to reach inside
     if o["joint"] == "prismatic":
-        steps = [(h + n * abs(q) * k / 4, n) for k in range(1, 5)]
+        path = [h + n * abs(q) * k / 4 for k in range(1, 5)]
     else:
-        hinge, axis = np.array(o["hinge"]), np.array(o["axis"]) / np.linalg.norm(o["axis"])
-
-        def rot(v, a):   # Rodrigues: v turned by a around axis
-            return v * math.cos(a) + np.cross(axis, v) * math.sin(a) + axis * np.dot(axis, v) * (1 - math.cos(a))
-        steps = [(hinge + rot(h - hinge, q * k / 8), rot(n, q * k / 8)) for k in range(1, 9)]
-    for p, nk in steps:   # keep the gripper pointing into the handle as the front turns
-        robot.side_grasp(math.atan2(-nk[1], -nk[0]), arm=arm, pitch=math.asin(max(-1.0, min(1.0, nk[2]))))
-        robot.move_to(list(p), arm=arm)
+        c, axis = np.array(o["hinge"]), np.array(o["axis"]) / np.linalg.norm(o["axis"])
+        turn = lambda v, a: v * math.cos(a) + np.cross(axis, v) * math.sin(a) + axis * np.dot(axis, v) * (1 - math.cos(a))
+        path = [c + turn(h - c, q * k / 8) for k in range(1, 9)]
+    if o["joint"] == "prismatic" and robot.get_state()["mobile"]:    # back the base up, pulling the drawer along
+        b = robot.get_state()["base"]
+        robot.move_base(b[0] + n[0] * abs(q), b[1] + n[1] * abs(q), b[2])
+    else:
+        for p in path:
+            robot.move_to(list(p), arm=arm)
     robot.open_gripper(arm=arm)
-    p, nk = steps[-1]
-    robot.move_to(list(p + nk * 0.1), arm=arm)
     return robot.get_object(name)["open_fraction"] >= 0.45

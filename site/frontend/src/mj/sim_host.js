@@ -142,17 +142,24 @@ export function createHost(mj) {
       return out;
     },
 
-    // grasp welds: an equality defined inactive in the XML, switched on holding body2 where it is now
-    weld(name, active) {
+    // grasp welds: an equality defined inactive in the XML, switched on holding body2 where it is now. A connect
+    // (a handle) is a ball joint at `point` (world), so a door can turn about the grasp
+    weld(name, active, point) {
       const e = host.id("equality", name);
       if (e < 0) throw new Error(`no equality ${name}`);
       if (active) {
         const a = host.body(model.eq_obj1id[e]), b = host.body(model.eq_obj2id[e]);
-        const inv = conj(a.quat), rel = rotate(inv, [b.pos[0] - a.pos[0], b.pos[1] - a.pos[1], b.pos[2] - a.pos[2]]);
-        const rq = mulq(inv, b.quat);   // x y z w
-        // weld data: anchor(3), pose of body2 in body1 (pos, quat w x y z), torquescale; the stride depends on
-        // the MuJoCo version (12 in 3.17), so take it from the model
-        model.eq_data.set([0, 0, 0, ...rel, rq[3], rq[0], rq[1], rq[2], 1], e * (model.eq_data.length / model.neq));
+        // eq_data's stride depends on the MuJoCo version (12 in 3.17), so take it from the model
+        const at = e * (model.eq_data.length / model.neq);
+        if (model.eq_type[e] === 0) {        // mjEQ_CONNECT: anchor in body1, anchor in body2
+          const p = point ? Array.from(point) : b.pos;
+          const local = (f) => rotate(conj(f.quat), [p[0] - f.pos[0], p[1] - f.pos[1], p[2] - f.pos[2]]);
+          model.eq_data.set([...local(a), ...local(b)], at);
+        } else {     // weld: anchor(3), pose of body2 in body1 (pos, quat w x y z), torquescale
+          const inv = conj(a.quat), rel = rotate(inv, [b.pos[0] - a.pos[0], b.pos[1] - a.pos[1], b.pos[2] - a.pos[2]]);
+          const rq = mulq(inv, b.quat);   // x y z w
+          model.eq_data.set([0, 0, 0, ...rel, rq[3], rq[0], rq[1], rq[2], 1], at);
+        }
       }
       data.eq_active[e] = active ? 1 : 0;
     },

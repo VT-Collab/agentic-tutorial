@@ -18,7 +18,7 @@ from .policies.agentic import announce, make_tools, skills_of
 from .policies.base import Context
 from .sim.embodiments import EMBODIMENTS
 from .sim.robot_api import RobotAPI
-from .sim.scenes import SCENES
+from .sim.scenes import SCENES, embodiments_for
 from .sim.world import World
 
 try:
@@ -29,12 +29,7 @@ except ImportError:       # plain Python (no browser)
 
 def scenes() -> dict:
     """Scenes this build can show, with the robots offered in each."""
-    out = {}
-    for name, spec in SCENES.items():
-        if spec.get("kind", "tabletop") != "tabletop":
-            continue           # the kitchen comes with the mobile robots
-        out[name] = [e.name for e in EMBODIMENTS.values() if e.tabletop]
-    return out
+    return {name: embodiments_for(name) for name in SCENES}
 
 
 class Session:

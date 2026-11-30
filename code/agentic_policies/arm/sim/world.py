@@ -1,4 +1,4 @@
-"""MuJoCo world: robots at a table with scene objects.
+"""MuJoCo world: robots at a table with scene objects, or a mobile robot in a kitchen.
 
 Runs in the browser (Pyodide; the host is site/frontend/src/mj/sim_host.js on MuJoCo's WASM build) and locally
 (the host is sim/host.py on the mujoco package). Tight loops (stepping, IK, contacts) live in the host; this
@@ -23,6 +23,7 @@ except ImportError:          # local: the host takes Python values
     def to_js(x):
         return x
 
+from . import kitchen
 from .embodiments import EMBODIMENTS, Arm, Embodiment
 from .scenes import SCENES
 
@@ -58,11 +59,12 @@ class ArmState:
     joints: list                 # host joint records
     qadr: list[int]
     acts: list[int]
-    grip_act: int
+    grip_acts: list[int]
     site: int
     hand: int
     fingers: set[int]
     base_xy: np.ndarray
+    base_id: int = -1            # body whose position is the arm's base (moves with a mobile base)
     home: list[float] = field(default_factory=list)
     finger_qadr: list[int] = field(default_factory=list)
     finger_frac: float = 0.0     # 0 open, 1 closed
@@ -89,12 +91,16 @@ class World:
         self.speed = speed
         spec = SCENES[scene]
         self.kind = spec.get("kind", "tabletop")
-        self.base_pose = [0.0, 0.0, 0.0]
+        self.start = list(spec.get("robot_start", (0.0, 0.0, 0.0)))
+        self._base_cmd = list(self.start)
+        self._gait = 0.0
+        self._legs: dict[str, int] = {}
         self.objects: dict[str, int] = {}        # name -> body id
         self.static: set[str] = set()
         self.kinds: dict[str, str] = {}
         self.dims: dict[str, list[float]] = {}
         self.units: dict[str, dict] = {}
+        self.owner: dict[int, str] = {}         # body id -> object, furniture or unit name
         self.grasp_local: dict[str, list] = {}
         self.arms: dict[str, ArmState] = {}
         self.steps = 0
@@ -111,9 +117,29 @@ class World:
         self._frame_every = max(1, round(self.hz / FRAME_HZ))
         for o in self._scene_objects:
             self.objects[o["name"]] = h.id("body", o["name"])
-        self.objects["table"] = h.id("body", "table")
-        self.kinds["table"], self.dims["table"] = "surface", self._table_dims
-        self.static.add("table")
+        if self.kind == "kitchen":
+            for name, kind in self._kitchen["furniture"].items():
+                self.objects[name], self.kinds[name] = h.id("body", name), kind
+                self.static.add(name)
+                lo, hi = (v.to_py() for v in h.bodyAabb(self.objects[name]))
+                self.dims[name] = [round(b - a, 3) for a, b in zip(lo, hi)]
+            for name, u in self._kitchen["units"].items():
+                u.update(body=h.id("body", name), front=h.id("body", f"{name}/front"),
+                         qadr=int(h.joint(f"{name}/joint").qadr), handle=h.id("geom", f"{name}/handle"))
+                self.objects[name], self.kinds[name], self.units[name] = u["body"], "articulated", u
+                self.static.add(name)
+                self.owner[u["front"]] = name
+        else:
+            self.objects["table"] = h.id("body", "table")
+            self.kinds["table"], self.dims["table"] = "surface", self._table_dims
+            self.static.add("table")
+        self.owner.update({b: n for n, b in self.objects.items()})
+        if self.mobile:
+            prefix = self.emb.robots[0].prefix
+            self.base_qadr = [int(h.joint(prefix + n).qadr) for n in self.emb.base_joints]
+            self.base_acts = [h.actuator(prefix + n) for n in self.emb.base_joints]
+            self._legs = {f"{s}_{n}": h.actuator(f"{prefix}{s}_{n}_joint") for s in ("left", "right")
+                          for n in ("hip_pitch", "knee", "ankle_pitch")} if self.emb.gait else {}
         for a in self.emb.arms:
             self.arms[a.name] = self._make_arm(a)
         for arm in self.arms.values():
@@ -141,6 +167,37 @@ class World:
                 act.set("kp", str(STIFF_KP))
                 act.set("dampratio", "1")
                 act.set("forcelimited", "false")
+        if self.emb.fixed_base:      # its keyframes would have the free joint's 7 values too many
+            for k in root.findall("keyframe"):
+                root.remove(k)
+            for parent in root.iter("body"):
+                for k, j in reversed(list(enumerate(parent))):
+                    if j.tag == "freejoint" or (j.tag == "joint" and j.get("type") == "free"):
+                        parent.remove(j)
+                        if self.mobile:      # it slides on the floor instead: x, y, yaw, driven like a mobile base
+                            axes = (("slide", "1 0 0"), ("slide", "0 1 0"), ("hinge", "0 0 1"))
+                            for n, (kind, axis) in reversed(list(zip(self.emb.base_joints, axes))):
+                                parent.insert(k, ET.Element("joint", name=n, type=kind, axis=axis, armature="0", frictionloss="0"))
+            if self.mobile:
+                acts = root.find("actuator")
+                if acts is None:
+                    acts = ET.SubElement(root, "actuator")
+                for n, kp, kv in zip(self.emb.base_joints, (1e6, 1e6, 5e4), (5e4, 5e4, 1e3)):
+                    ET.SubElement(acts, "position", name=n, joint=n, kp=str(kp), kv=str(kv))
+        if r.riser:
+            body, dz = r.riser
+            b = next(b for b in root.iter("body") if b.get("name") == body)
+            x, y, z = (float(v) for v in (b.get("pos") or "0 0 0").split())
+            b.set("pos", f"{x} {y} {z + dz}")
+            parent = next(p for p in root.iter("body") if b in list(p))
+            ET.SubElement(parent, "geom", type="box", size=f"0.07 0.07 {dz / 2}", pos=f"{x} {y} {z + dz / 2}",
+                          rgba="0.3 0.3 0.32 1", group="2", mass="0")
+        for a in self.emb.arms:
+            if a.robot == i and a.no_collide:
+                sub = next((b for b in root.iter("body") if b.get("name") == a.no_collide), None)
+                for g in (sub.iter("geom") if sub is not None else []):
+                    g.set("contype", "0")
+                    g.set("conaffinity", "0")
         for b in root.iter("body"):
             b.set("gravcomp", "1")
             for a in self.emb.arms:
@@ -149,6 +206,8 @@ class World:
         return ET.tostring(root, encoding="unicode")
 
     def _scene_xml(self) -> str:
+        if self.kind == "kitchen":
+            return self._kitchen_xml()
         e = self.emb
         front = e.table_front
         hx, hy, ht = (TABLE_BACK - front) / 2, TABLE_HALF_Y, TABLE_T / 2
@@ -179,16 +238,47 @@ class World:
   <equality>{welds}</equality>
 </mujoco>"""
 
+    def _kitchen_xml(self) -> str:
+        e = self.emb
+        body, self._kitchen = kitchen.build()
+        sx, sy, syaw = self.start
+        attach = "".join(f'<frame pos="{sx} {sy} 0" euler="0 0 {syaw}"><attach model="robot{i}" body="{r.root}" prefix="{r.prefix}"/></frame>'
+                         for i, r in enumerate(e.robots))
+        robots = "".join(f'<model name="robot{i}" file="robot{i}.xml"/>' for i in range(len(e.robots)))
+        self._scene_objects = [dict(o) for o in self._kitchen["objects"]]
+        objects = "".join(self._object_xml(o) for o in self._scene_objects)
+        hands = [(a.name, e.robots[a.robot].prefix + a.hand) for a in e.arms]
+        welds = "".join(f'<weld name="hold/{a}/{o["name"]}" body1="{hb}" body2="{o["name"]}" active="false"/>'
+                        for a, hb in hands for o in self._scene_objects if o["shape"] != "bowl")
+        welds += "".join(f'<connect name="hold/{a}/{u}" body1="{hb}" body2="{u}/front" anchor="0 0 0" active="false"/>'
+                         for a, hb in hands for u in self._kitchen["units"])
+        # the base slides above the floor (its joints carry it); its own contact would drag on the floor
+        exclude = "".join(f'<exclude body1="world" body2="{r.prefix}{r.root}"/>' for r in e.robots)
+        return f"""<mujoco model="kitchen">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <asset>{robots}</asset>
+  <worldbody>
+    <light pos="0 -1 3.5" dir="0.1 0.3 -1" directional="true"/>
+    {body}
+    {attach}
+    {objects}
+  </worldbody>
+  <contact>{exclude}</contact>
+  <equality>{welds}</equality>
+</mujoco>"""
+
     def _object_xml(self, o: dict) -> str:
         x, y, z = o["pos"]
-        x, y = x + self.emb.scene_offset[0], y + self.emb.scene_offset[1]
+        if self.kind == "tabletop":
+            x, y = x + self.emb.scene_offset[0], y + self.emb.scene_offset[1]
         rgba = " ".join(map(str, o.get("rgba", [0.7, 0.7, 0.7, 1])))
         name, mass = o["name"], o.get("mass", 0.1)
         grip = 'friction="1.0 0.005 0.0001" condim="4"'
         if o["shape"] == "box":
             sx, sy, sz = [s / 2 for s in o["size"]]
             self.dims[name], self.kinds[name] = list(o["size"]), o.get("kind", "object")
-            return (f'<body name="{name}" pos="{x} {y} {z + sz}"><freejoint/>'
+            return (f'<body name="{name}" pos="{x} {y} {z + sz}" euler="0 0 {o.get("yaw", 0.0)}"><freejoint/>'
                     f'<geom name="{name}" type="box" size="{sx} {sy} {sz}" rgba="{rgba}" mass="{mass}" {grip}/></body>')
         if o["shape"] == "cylinder":
             r, hgt = o["radius"], o["height"]
@@ -198,8 +288,8 @@ class World:
         if o["shape"] == "sphere":
             r = o["radius"]
             self.dims[name], self.kinds[name] = [2 * r] * 3, o.get("kind", "object")
-            return (f'<body name="{name}" pos="{x} {y} {z + r}"><freejoint/>'
-                    f'<geom name="{name}" type="sphere" size="{r}" rgba="{rgba}" mass="{mass}" {grip}/></body>')
+            return (f'<body name="{name}" pos="{x} {y} {z + r}"><freejoint/>'      # rolling friction: it stays put
+                    f'<geom name="{name}" type="sphere" size="{r}" rgba="{rgba}" mass="{mass}" friction="1.0 0.005 0.002" condim="6"/></body>')
         if o["shape"] == "bowl":          # static open container: a thin disk and a ring of walls
             r, hgt, n, t = o["radius"], o["height"], 24, 0.006
             self.dims[name], self.kinds[name] = [2 * r, 2 * r, hgt], "container"
@@ -216,9 +306,12 @@ class World:
         joints = [h.joint(prefix + n) for n in a.joints]
         arm = ArmState(
             spec=a, joints=joints, qadr=[int(j.qadr) for j in joints], acts=[h.actuator(prefix + n) for n in a.actuators],
-            grip_act=h.actuator(prefix + a.gripper_actuator), site=h.id("site", f"{prefix}tcp_{a.name}"),
+            grip_acts=[h.actuator(prefix + n) for n in (a.hand_actuators or [a.gripper_actuator])],
+            site=h.id("site", f"{prefix}tcp_{a.name}"),
             hand=h.id("body", prefix + a.hand), fingers={h.id("body", prefix + f) for f in a.fingers},
-            base_xy=np.array(h.body(h.id("body", prefix + self.emb.robots[a.robot].root)).pos.to_py()[:2], dtype=float))
+            base_xy=np.array(h.body(h.id("body", prefix + (a.base_body or self.emb.robots[a.robot].root))).pos.to_py()[:2],
+                             dtype=float),
+            base_id=h.id("body", prefix + (a.base_body or self.emb.robots[a.robot].root)))
         arm.finger_qadr = [int(h.joint(prefix + n).qadr) for n in a.finger_joints]
         arm.home = list(a.home) if a.home else list(h.getQ(J(arm.qadr)).to_py())
         h.setQ(J(arm.qadr), J(arm.home))
@@ -232,6 +325,8 @@ class World:
 
     # --- messages to the browser ---------------------------------------------------------------------
     def camera(self) -> dict:
+        if self.kind == "kitchen":
+            return {"pos": [-2.6, -2.4, 2.4], "target": [0.3, 0.0, 0.6], "extent": 3.0}
         return {"pos": [0.9, -0.9, 0.75], "target": [0.0, 0.0, 0.1], "extent": 1.0}
 
     def scene_msg(self) -> dict:
@@ -271,8 +366,10 @@ class World:
     def _drive(self, arm: ArmState, q=None) -> None:
         q = list(q) if q is not None else self.joints(arm)
         s = arm.spec
-        grip = s.open_ctrl + (s.closed_ctrl - s.open_ctrl) * arm.finger_frac
-        self.h.setCtrl(J(arm.acts + [arm.grip_act]), J([float(v) for v in q] + [grip]))
+        f = arm.finger_frac
+        grip = ([o + (c - o) * f for o, c in zip(s.hand_open, s.hand_closed)] if s.hand_actuators
+                else [s.open_ctrl + (s.closed_ctrl - s.open_ctrl) * f])
+        self.h.setCtrl(J(arm.acts + arm.grip_acts), J([float(v) for v in q] + [float(v) for v in grip]))
         arm.cmd = q
 
     def hold(self) -> None:
@@ -286,6 +383,10 @@ class World:
 
     def down_quat(self, arm: ArmState, yaw: float = 0.0):
         return mulq(quat_from_euler([0, 0, yaw]), quat_from_euler(arm.spec.down_rpy))
+
+    def side_quat(self, arm: ArmState, yaw: float, pitch: float = 0.0):
+        """The tool pointing horizontally along world direction yaw, tilted down by pitch."""
+        return mulq(quat_from_euler([0, 0, yaw]), mulq(quat_from_euler([0, pitch - math.pi / 2, 0]), quat_from_euler(arm.spec.down_rpy)))
 
     def ee_yaw(self, arm: ArmState, closing_yaw: float) -> float:
         """The tool yaw (for down_quat) that makes the fingers close along world direction closing_yaw."""
@@ -356,17 +457,21 @@ class World:
         every = 4
         n = max(int(max(dist / speed, ang / 1.5) * self.hz), 60)
         cmd = np.array(self.joints(arm))
+        goal = None
         for i in range(every, n + every, every):
             s = min(i, n) / n
             s = s * s * (3 - 2 * s)
             wp = np.add(start_pos, s * np.subtract(pos, start_pos))
             q, err = self._ik_path(arm, wp, slerp(start_q, quat, s), seed=cmd)
-            if err > 0.02:            # out of reach: stop at the last reachable point
-                self.idle(0.3)
-                return False
+            if err > 0.02:
+                goal, gerr = self._ik(arm, pos, quat, seed=cmd, full=True)
+                if gerr > 0.01:       # out of reach: stop at the last reachable point
+                    self.idle(0.3)
+                    return False
+                break                 # the line leaves this IK branch but the goal is reachable: go there in joint space
             cmd = self._toward(arm, cmd, q, every)
             self._advance(every)
-        goal = np.array(self._ik_path(arm, pos, quat, seed=cmd)[0])
+        goal = np.array(goal if goal is not None else self._ik_path(arm, pos, quat, seed=cmd)[0])
         last = np.array(self.tcp_pose(arm)[0])
         for i in range(int(timeout_s * self.hz / every)):
             here = np.array(self.tcp_pose(arm)[0])
@@ -432,6 +537,13 @@ class World:
             d = float(np.linalg.norm(np.clip(tcp, lo, hi) - tcp))
             if d < best_d:
                 best, best_d = name, d
+        for name, u in self.units.items():
+            if self.holding(name):
+                continue
+            lo, hi = (np.array(v.to_py()) for v in self.h.geomAabb(u["handle"]))
+            d = float(np.linalg.norm(np.clip(tcp, lo, hi) - tcp))
+            if d < best_d:
+                best, best_d = name, d
         return best
 
     def grip(self, arm: ArmState, close: bool) -> str | None:
@@ -444,7 +556,26 @@ class World:
             self._drive(arm, arm.cmd)
             self.idle(0.4)
             return None
-        target = self.nearest_graspable(arm, 0.035)
+        hand = arm.spec.gripper == "hand"
+        target = self.nearest_graspable(arm, 0.06 if hand else 0.035)
+        if target in self.units:            # a handle: hold it at the tool point; the door turns about the grasp
+            arm.finger_frac = 0.7 if hand else 1 - min(0.02 / arm.spec.max_width, 1.0)
+            self._drive(arm, arm.cmd)
+            self.idle(0.3)
+            weld = f"hold/{arm.spec.name}/{target}"
+            self.h.weld(weld, True, J([float(v) for v in self.tcp_pose(arm)[0]]))
+            arm.attached = (target, weld)
+            return target
+        if hand:      # the fingers curl and the object attaches to the hand
+            arm.finger_frac = 0.7
+            self._drive(arm, arm.cmd)
+            self.idle(0.4)
+            if target is None:
+                return None
+            weld = f"hold/{arm.spec.name}/{target}"
+            self.h.weld(weld, True)
+            arm.attached = (target, weld)
+            return target
         arm.finger_frac = 1.0
         self._drive(arm, arm.cmd)
         self.idle(0.3)
@@ -481,6 +612,8 @@ class World:
     def object_info(self, name: str) -> dict:
         if name not in self.objects:
             raise KeyError(f"no object named {name!r}; objects: {list(self.objects)}")
+        if name in self.units:
+            return self._unit_info(name)
         body = self.objects[name]
         lo, hi = (v.to_py() for v in self.h.bodyAabb(body))
         if self.kinds.get(name) in ("surface", "furniture"):
@@ -498,7 +631,8 @@ class World:
             "yaw": round(yaw, 3),
             "dimensions": [round(float(x), 3) for x in dims],
             "top_z": round(float(hi[2]), 3),
-            "grasp_point": [round(float(x), 3) for x in pos],
+            # fingers reach only so far down: a tall object is held near its top
+            "grasp_point": [round(float(pos[0]), 3), round(float(pos[1]), 3), round(max(float(pos[2]), float(hi[2]) - 0.035), 3)],
             # world direction across the object's narrow side: pass to top_grasp(yaw)
             "grasp_yaw": round(wrap_half(yaw + (0.0 if dims[0] <= dims[1] else math.pi / 2)), 3),
             "container": self.kinds.get(name) == "container",
@@ -511,19 +645,245 @@ class World:
             return list(self.h.geomRgba(int(g)).to_py())
         return [0.7, 0.7, 0.7, 1.0]
 
+    def _unit_aabb(self, name: str):
+        u = self.units[name]
+        (l1, h1), (l2, h2) = ((np.array(v.to_py()) for v in self.h.bodyAabb(b)) for b in (u["body"], u["front"]))
+        return np.minimum(l1, l2), np.maximum(h1, h2)
+
+    def _unit_info(self, name: str) -> dict:
+        u = self.units[name]
+        q = float(self.h.getQ(J([u["qadr"]])).to_py()[0])
+        lo, hi = u["limits"]
+        full = lo if u["sign"] < 0 else hi
+        hlo, hhi = (np.array(v.to_py()) for v in self.h.geomAabb(u["handle"]))
+        blo, bhi = self._unit_aabb(name)
+        r = lambda v: [round(float(x), 3) for x in v]
+        info = {"name": name, "kind": "articulated", "joint": u["type"], "position": r((blo + bhi) / 2),
+                "dimensions": r(bhi - blo), "top_z": round(float(bhi[2]), 3), "container": False, "yaw": 0.0,
+                "handle": r((hlo + hhi) / 2), "handle_size": r(hhi - hlo), "front_normal": [-1.0, 0.0, 0.0],
+                "axis": r(u["axis"]), "joint_position": round(q, 3), "open_limit": round(full, 3),
+                "open_fraction": round(max(0.0, min(1.0, q / full)) if full else 0.0, 2)}
+        if u["type"] == "revolute":
+            info["hinge"] = r(self.h.body(u["front"]).pos.to_py())    # the joint sits at the door body's origin
+        return info
+
+    # --- mobile base ---------------------------------------------------------------------------------
     @property
     def mobile(self) -> bool:
-        return False
+        """The base drives only in the kitchen (the tabletop has no room to drive in)."""
+        return bool(self.emb.base_joints) and self.kind == "kitchen"
+
+    @property
+    def base_pose(self) -> list[float]:
+        if not self.mobile:
+            return [0.0, 0.0, 0.0]
+        q = self.h.getQ(J(self.base_qadr)).to_py()
+        return [self.start[0] + q[0], self.start[1] + q[1], self.start[2] + q[2]]
 
     def arm_base_xy(self, arm: ArmState) -> np.ndarray:
-        return arm.base_xy
+        return np.array(self.h.body(arm.base_id).pos.to_py()[:2], dtype=float)
+
+    def _occupancy(self, radius: float, cell: float = 0.05):
+        """Grid over the room; True where a base of `radius` would hit furniture or an open door."""
+        lo, hi = np.array([-2.5, -2.5]), np.array([2.5, 2.5])
+        n = ((hi - lo) / cell).astype(int)
+        grid = np.zeros(n, dtype=bool)
+        bodies = [self.objects[k] for k in self._kitchen["furniture"]] + [u[b] for u in self.units.values() for b in ("body", "front")]
+        bodies += [self.h.id("body", k) for k in self._kitchen["walls"]]
+        doors = {u["front"] for u in self.units.values() if u["type"] == "revolute" and abs(u["axis"][2]) > 0.9}
+        for b in bodies:
+            geoms = [int(g) for g in self.h.geomsOf(b).to_py()]
+            for k, g in enumerate(geoms):
+                blo, bhi = (np.array(v.to_py()) for v in self.h.geomAabb(g))
+                if bhi[2] < 0.05 or blo[2] > self.emb.base_height:
+                    continue
+                if b in doors:     # a swung door: the thin slab from its hinge to its edge, not its box
+                    if k == 0:
+                        p0 = np.array(self.h.body(b).pos.to_py()[:2])
+                        self._mark_segment(grid, lo, cell, p0, blo[:2] + bhi[:2] - p0, radius + 0.02)
+                    continue
+                i0 = np.clip(((blo[:2] - radius - lo) / cell).astype(int), 0, n - 1)
+                i1 = np.clip(((bhi[:2] + radius - lo) / cell).astype(int), 0, n - 1)
+                grid[i0[0]:i1[0] + 1, i0[1]:i1[1] + 1] = True
+        return grid, lo, cell
+
+    @staticmethod
+    def _mark_segment(grid, lo, cell, a, b, r) -> None:
+        n = np.array(grid.shape)
+        i0 = np.clip(((np.minimum(a, b) - r - lo) / cell).astype(int), 0, n - 1)
+        i1 = np.clip(((np.maximum(a, b) + r - lo) / cell).astype(int), 0, n - 1)
+        xs = lo[0] + (np.arange(i0[0], i1[0] + 1) + 0.5) * cell
+        ys = lo[1] + (np.arange(i0[1], i1[1] + 1) + 0.5) * cell
+        px, py = np.meshgrid(xs, ys, indexing="ij")
+        d = b - a
+        t = np.clip(((px - a[0]) * d[0] + (py - a[1]) * d[1]) / max(float(d @ d), 1e-9), 0, 1)
+        near = np.hypot(px - a[0] - t * d[0], py - a[1] - t * d[1]) < r
+        grid[i0[0]:i1[0] + 1, i0[1]:i1[1] + 1] |= near
+
+    def plan_path(self, goal_xy, radius: float):
+        """8-connected BFS on the occupancy grid, then shortcut. None if unreachable."""
+        grid, lo, cell = self._occupancy(radius)
+        n = grid.shape
+        to_i = lambda xy: tuple(np.clip(((np.array(xy) - lo) / cell).astype(int), 0, np.array(n) - 1))
+        here = self.base_pose[:2]
+        start, goal = to_i(here), to_i(goal_xy)
+        if grid[goal]:
+            return None
+        # the robot is where it is: free the cells under it so it can drive out (e.g. after a door opened toward it)
+        r = int(math.ceil((radius + 0.05) / cell))
+        grid[max(0, start[0] - r):start[0] + r + 1, max(0, start[1] - r):start[1] + r + 1] = False
+        prev, frontier = {start: None}, [start]
+        while frontier and goal not in prev:
+            nxt = []
+            for c in frontier:
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        m = (c[0] + dx, c[1] + dy)
+                        if (dx or dy) and 0 <= m[0] < n[0] and 0 <= m[1] < n[1] and not grid[m] and m not in prev:
+                            prev[m] = c
+                            nxt.append(m)
+            frontier = nxt
+        if goal not in prev:
+            return None
+        cells, c = [], goal
+        while c is not None:
+            cells.append(c)
+            c = prev[c]
+        pts = [lo + (np.array(c) + 0.5) * cell for c in reversed(cells)]
+        pts[0], pts[-1] = np.array(here), np.array(goal_xy, dtype=float)
+
+        def free(a, b):
+            return all(not grid[to_i(a + t * (b - a))] for t in np.linspace(0, 1, max(2, int(np.linalg.norm(b - a) / (cell / 2)))))
+        out, i = [pts[0]], 0
+        while i < len(pts) - 1:
+            j = len(pts) - 1
+            while j > i + 1 and not free(pts[i], pts[j]):
+                j -= 1
+            out.append(pts[j])
+            i = j
+        return out
+
+    def _drive_base(self, pose) -> None:
+        self._base_cmd = list(pose)
+        self.h.setCtrl(J(self.base_acts), J([float(p - s) for p, s in zip(pose, self.start)]))
+
+    def move_base(self, x: float, y: float, yaw: float, speed: float = 0.45, turn: float = 1.2) -> tuple[bool, str]:
+        """Drive the base along a collision-free path, then turn to yaw. Arms keep their joint angles."""
+        if not self.mobile:
+            return False, "this robot's base does not move"
+        path = self.plan_path([x, y], self.emb.footprint)
+        if path is None:
+            return False, f"no collision-free path to {[round(x, 2), round(y, 2)]}"
+        every = 4
+        for a, b in zip(path[:-1], path[1:]):
+            d = b - a
+            if np.linalg.norm(d) < 1e-3:
+                continue
+            if np.linalg.norm(d) > 0.6:     # short moves keep the heading (back up, step aside)
+                self._turn_to(math.atan2(d[1], d[0]), turn)
+            n = max(1, int(np.linalg.norm(d) / speed * self.hz / every))
+            for i in range(1, n + 1):
+                p = a + d * i / n
+                self._drive_base([p[0], p[1], self._base_cmd[2]])
+                self._step_gait(float(np.linalg.norm(d)) / n)
+                self._advance(every)
+        self._turn_to(yaw, turn)
+        self._step_gait(0.0, stop=True)
+        self.idle(0.3)
+        got = self.base_pose
+        if np.hypot(got[0] - x, got[1] - y) > 0.05:
+            return False, f"stopped at {[round(v, 2) for v in got[:2]]}"
+        return True, ""
+
+    def _turn_to(self, yaw: float, rate: float) -> None:
+        start = self._base_cmd[2]
+        dy = (yaw - start + math.pi) % (2 * math.pi) - math.pi
+        every = 4
+        n = max(1, int(abs(dy) / rate * self.hz / every))
+        for i in range(1, n + 1):
+            self._drive_base([self._base_cmd[0], self._base_cmd[1], start + dy * i / n])
+            self._step_gait(abs(dy) / n * 0.2)
+            self._advance(every)
+
+    def _step_gait(self, dist: float, stop: bool = False) -> None:
+        """A humanoid swings its legs while the base slides (cosmetic)."""
+        if not self._legs:
+            return
+        self._gait = 0.0 if stop else self._gait + dist / 0.35 * math.pi
+        s = 0.0 if stop else math.sin(self._gait)
+        ids, qs = [], []
+        for side, sign in (("left", 1), ("right", -1)):
+            swing, bend = sign * 0.35 * s, 0.45 * max(0.0, sign * s)
+            for n, q in (("hip_pitch", -swing - bend * 0.5), ("knee", bend), ("ankle_pitch", -bend * 0.5 + swing * 0.3)):
+                if self._legs[f"{side}_{n}"] >= 0:
+                    ids.append(self._legs[f"{side}_{n}"])
+                    qs.append(q)
+        self.h.setCtrl(J(ids), J(qs))
+
+    def _clear_spot(self, name: str, info: dict, near) -> np.ndarray:
+        """A point on surface `name`, 15 cm in from its edge nearest `near`, at least 12 cm from what stands on it."""
+        c, half = np.array(info["position"][:2]), np.maximum(np.array(info["dimensions"][:2]) / 2 - 0.15, 0.0)
+        p = np.clip(near, c - half, c + half)
+        along = 1 if abs(abs(p[0] - c[0]) - half[0]) < 1e-6 else 0      # slide along the edge we are on
+        boxes = []
+        for other in self.objects:
+            if other == name or self.kinds.get(other) in ("surface", "furniture"):
+                continue
+            o = self.object_info(other)
+            lo = np.array(o["position"][:2]) - np.array(o["dimensions"][:2]) / 2
+            bottom = o["top_z"] - o["dimensions"][2]
+            if abs(bottom - info["top_z"]) < 0.05:
+                boxes.append((lo, lo + np.array(o["dimensions"][:2])))
+        best, room = p, -1.0
+        for step in (0.0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4, 0.5, -0.5):
+            q = p.copy()
+            q[along] = np.clip(p[along] + step, c[along] - half[along], c[along] + half[along])
+            gap = min((np.linalg.norm(np.clip(q, lo, hi) - q) for lo, hi in boxes), default=1.0)
+            if gap >= 0.12:
+                return q
+            if gap > room:       # nothing clear: the roomiest
+                best, room = q, gap
+        return best
+
+    def stand_point(self, name: str, standoff: float | None = None):
+        """Where to park the base to work on `name`: in front of it, facing it, in free space."""
+        info = self.object_info(name)
+        target = np.array(info.get("handle", info["position"])[:2], dtype=float)
+        if info["kind"] in ("surface", "furniture"):     # the part of a counter nearest the robot with room to put things
+            target = self._clear_spot(name, info, np.array(self.base_pose[:2]))
+        if info.get("joint") == "revolute" and abs(info["axis"][2]) > 0.9:
+            # stand beside a swinging door, away from its hinge, so the door clears the base
+            side = target - np.array(info["hinge"][:2])
+            side -= np.dot(side, info["front_normal"][:2]) * np.array(info["front_normal"][:2])
+            u = self.units.get(name, {})
+            low = u and float(self.h.bodyAabb(u["front"]).to_py()[0][2]) < self.emb.base_height
+            # a narrow door swinging as low as the base: park clear of its sweep (its handle stays in reach)
+            aside = 0.05 + self.emb.footprint if low and (u.get("width") or 1.0) <= 0.45 else 0.15
+            target = target + side / (np.linalg.norm(side) + 1e-9) * aside
+        standoff = standoff or self.emb.standoff
+        if info.get("joint") == "revolute" and abs(info["axis"][2]) < 0.1:
+            standoff += 0.15    # a door that folds down comes toward the robot
+        grid, lo, cell = self._occupancy(self.emb.footprint)
+        n = np.array(grid.shape)
+        options = [np.array(info["front_normal"][:2])] if "front_normal" in info else []
+        options += [np.array([math.cos(a), math.sin(a)]) for a in np.linspace(-math.pi, math.pi, 16, endpoint=False)]
+        here, best = np.array(self.base_pose[:2]), None
+        for k, d in enumerate(options):
+            for extra in (0.0, 0.05, 0.1, 0.2, 0.3):
+                pt = target + d * (standoff + extra)
+                if not grid[tuple(np.clip(((pt - lo) / cell).astype(int), 0, n - 1))]:
+                    cost = np.linalg.norm(pt - here) + extra * 10 - (1.0 if k == 0 and "front_normal" in info else 0)
+                    if best is None or cost < best[0]:
+                        best = (cost, pt, math.atan2(-d[1], -d[0]))
+                    break
+        return None if best is None else (float(best[1][0]), float(best[1][1]), float(best[2]))
 
     def relations(self) -> set[str]:
         """on(A, B) / inside(A, B) from contacts whose normal is mostly vertical; holding(arm, A)."""
         h = self.h
         rels = {f"holding({k}, {a.attached[0]})" for k, a in self.arms.items() if a.attached}
         held = {a.attached[0] for a in self.arms.values() if a.attached}
-        names = {b: n for n, b in self.objects.items()}
+        names = self.owner
         for g1, g2, nx, ny, nz, dist in h.contacts().to_py():
             b1, b2 = h.bodyOfGeom(int(g1)), h.bodyOfGeom(int(g2))
             for top, bottom, up in ((b1, b2, -nz), (b2, b1, nz)):     # the normal points from geom1 to geom2
@@ -533,7 +893,8 @@ class World:
                 support = names.get(bottom) or (h.name("geom", int(g2 if top == b1 else g1)) if bottom == 0 else None)
                 if not support or support == name:
                     continue
-                deep = self.kinds.get(support) == "container" and self.dims[support][2] >= 0.035
+                deep = self.kinds.get(support) == "articulated" or (
+                    self.kinds.get(support) == "container" and self.dims[support][2] >= 0.035)
                 rels.add(f"{'inside' if deep else 'on'}({name}, {support})")
         return rels
 

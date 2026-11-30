@@ -1,4 +1,4 @@
-(function(){"use strict";var Q=`"""Agentic policies: an off-the-shelf model plus a harness (prompt, tools, runtime) that connects it to a robot.
+(function(){"use strict";var Z=`"""Agentic policies: an off-the-shelf model plus a harness (prompt, tools, runtime) that connects it to a robot.
 
     from agentic_policies import AgenticPolicy, make_model, tool_schema
     from agentic_policies.pusht import PushT          # the paper's running example (pip extra: pusht)
@@ -11,7 +11,7 @@ from .tools import tool_schema
 
 __version__ = "0.1.0"
 __all__ = ["AgenticPolicy", "Episode", "make_model", "tool_schema"]
-`,Z=`"""Robot arms at a table in MuJoCo with the paper's agentic policy: the site's showcase.
+`,ee=`"""Robot arms at a table in MuJoCo with the paper's agentic policy: the site's showcase.
 The same code runs in the browser (Pyodide, site/frontend/src/mj) and here (sim/host.py on mujoco)."""
 
 
@@ -19,7 +19,7 @@ def run_arm(*args, **kwargs):
     """See run.run_arm."""
     from .run import run_arm
     return run_arm(*args, **kwargs)
-`,ee=`## AgileX PiPER Description (MJCF)
+`,ne=`## AgileX PiPER Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 2.3.4 or later.
@@ -58,7 +58,7 @@ This model is released under an [MIT License](LICENSE).
 ## Acknowledgement
 
 This model was graciously contributed by [Omar Rayyan](https://orayyan.com/).
-`,ne=`# ALOHA Description (MJCF)
+`,te=`# ALOHA Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 3.1.1 or later.
@@ -104,7 +104,7 @@ If you use this model in your work, please use the following citation:
     year = {2024},
 }
 \`\`\`
-`,te=`# Franka Emika Panda Description (MJCF)
+`,oe=`# Franka Emika Panda Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 2.3.3 or later.
@@ -166,7 +166,7 @@ A version of the Franka Emika Panda environment was created for MJX. Steps:
 ## License
 
 This model is released under an [Apache-2.0 License](LICENSE).
-`,oe=`# Yet Another Manipulator (YAM) Description (MJCF)
+`,se=`# Yet Another Manipulator (YAM) Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 3.2.0 or later.
@@ -222,7 +222,7 @@ Derived from \`yam.xml\` and I2RT's SDK repository ([i2rt-robotics/i2rt](https:/
 ## License
 
 This model is released under an [MIT License](LICENSE).
-`,se=`# Stanford TidyBot Description (MJCF)
+`,ae=`# Stanford TidyBot Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 3.1.0 or later.
@@ -327,13 +327,13 @@ If you use the MJX model in your work, please use the following citation:
   url={https://arxiv.org/abs/2502.08844},
 }
 \`\`\`
-`,ae=`class Interrupted(Exception):
+`,ie=`class Interrupted(Exception):
     """The visitor pressed stop-and-correct."""
 
 
 class Stopped(Exception):
     """The episode was cancelled (reset, new task, or disconnect)."""
-`,ie=`"""The visitor, as seen from inside the worker. Waiting is async: the page keeps delivering messages meanwhile."""
+`,le=`"""The visitor, as seen from inside the worker. Waiting is async: the page keeps delivering messages meanwhile."""
 
 from __future__ import annotations
 
@@ -410,7 +410,7 @@ class Human:
         text = (m or {}).get("text", "").strip()
         self.emit({"type": "log", "role": "human", "text": text or "(no answer)"})
         return text
-`,le="",me=`"""Model clients for the browser showcase: models on the page, and a mock for tests and offline use."""
+`,de="",me=`"""Model clients for the browser showcase: models on the page, and a mock for tests and offline use."""
 
 from __future__ import annotations
 
@@ -456,7 +456,7 @@ class BrowserLLM(LLM):
 
 
 class MockLLM(LLM):
-    """No model needed: plays the agentic policy through 'put A on B' tasks, so everything runs offline.
+    """No model needed: plays the agentic policy through 'put A on B' and 'open X' tasks, so everything runs offline.
     Like a model would: act with code, save that code as a skill when it may, reuse a saved skill, finish.
     The human's corrections ("no, the green one") retarget the last placement."""
 
@@ -495,6 +495,12 @@ def _mock_agentic(messages: list[dict]) -> str:
                 pairs[-1] = (pairs[-1][0], tgt)
     called = [c for m in messages[1:] if m["role"] == "assistant"
               for c in re.findall(r'"name": "(\\w+)"', _text(m.get("content")))]
+    units = mentions(task, re.findall(r'^- "([^"]+)" \\(articulated\\)', text, flags=re.M))
+    if units and re.search(r"\\bopen\\b", task.lower()):      # "open the fridge": by its handle
+        if "execute" not in called:
+            code = MOCK_HELPERS + "\\n" + "\\n".join(f"print({u!r}, 'open' if open_unit({u!r}) else 'not fully open')" for u in units)
+            return "Open it by the handle.\\n" + _call("execute", code=code)
+        return _call("done", summary="Opened the " + ", ".join(units))
     if not pairs:
         return _call("ask_human", question="Which object should go where?") if "ask_human" not in called else \\
             _call("stop", reason="I could not tell which objects to move.")
@@ -515,10 +521,11 @@ def _mock_agentic(messages: list[dict]) -> str:
 
 # what a capable model writes for "put A on B" on any robot (one arm, or a relay between two)
 MOCK_HELPERS = """\\
-def move(name, target, arm):
+def move(name, target, arm=None):
     if robot.get_state()['mobile']:
         robot.go_to(name)
     o = robot.get_object(name)
+    arm = arm or robot.best_arm([o['position']])
     x, y, z = o['grasp_point']
     robot.move_to([x, y, z + 0.1], arm=arm)
     robot.open_gripper(arm=arm); robot.top_grasp(o['grasp_yaw'], arm=arm)
@@ -532,10 +539,13 @@ def move(name, target, arm):
             robot.go_to(target)
         t = robot.get_object(target)
         tx, ty, _ = t['position']
+        if t['kind'] == 'surface' and robot.get_state()['mobile']:   # a counter: the spot in front of the robot
+            b, half = robot.get_state()['base'], [d / 2 - 0.15 for d in t['dimensions'][:2]]
+            tx, ty = (min(max(b[k], t['position'][k] - half[k]), t['position'][k] + half[k]) for k in (0, 1))
         base = t['position'][2] + 0.02 if t['container'] else t['top_z'] + 0.01
     else:
         tx, ty, base = target[0], target[1], target[2] + 0.005
-    place = base + o['dimensions'][2] / 2 + (o['dimensions'][2] / 2 if suction else 0)
+    place = base + (o['dimensions'][2] if suction else z - (o['top_z'] - o['dimensions'][2]))
     robot.move_to([tx, ty, place + 0.08], arm=arm); robot.move_to([tx, ty, place], arm=arm)
     robot.open_gripper(arm=arm); robot.move_to([tx, ty, place + 0.08], arm=arm)
     return True
@@ -547,27 +557,34 @@ def open_unit(name, fraction=None):
     o = robot.get_object(name)
     h, n = np.array(o['handle']), np.array(o['front_normal'])
     arm = robot.best_arm([o['handle']])
-    yaw0 = math.atan2(-n[1], -n[0])
-    robot.open_gripper(arm=arm)
-    robot.move_to(list(h + n * 0.15), arm=arm); robot.side_grasp(yaw0, arm=arm)
-    robot.move_to(list(h + n * 0.15), arm=arm); robot.move_to(list(h), arm=arm)
+    yaw = math.atan2(-n[1], -n[0])
+    if robot.get_state()['mobile']:   # point from the base toward the handle, up to 60 deg off the front
+        b = robot.get_state()['base']
+        yaw += max(-1.05, min(1.05, (math.atan2(h[1] - b[1], h[0] - b[0]) - yaw + math.pi) % (2 * math.pi) - math.pi))
+    d = np.array([-math.cos(yaw), -math.sin(yaw), 0.0])
+    robot.open_gripper(arm=arm); robot.side_grasp(yaw, arm=arm)
+    robot.move_to(list(h + d * 0.15), arm=arm); robot.move_to(list(h), arm=arm)
     if robot.close_gripper(arm=arm) != name:
         return False
-    fraction = fraction or (0.8 if o['joint'] == 'prismatic' else 0.6)
-    q = o['open_limit'] * fraction
+    q = o['open_limit'] * (fraction or (0.8 if o['joint'] == 'prismatic' else 0.6))
     if o['joint'] == 'prismatic':
-        steps = [(h + n * abs(q) * k / 4, n) for k in range(1, 5)]
+        path = [h + n * abs(q) * k / 4 for k in range(1, 5)]
     else:
         c, axis = np.array(o['hinge']), np.array(o['axis']) / np.linalg.norm(o['axis'])
-        rot = lambda v, a: v * math.cos(a) + np.cross(axis, v) * math.sin(a) + axis * np.dot(axis, v) * (1 - math.cos(a))
-        steps = [(c + rot(h - c, q * k / 8), rot(n, q * k / 8)) for k in range(1, 9)]
-    for p, nk in steps:   # keep pointing into the handle as the front turns
-        robot.side_grasp(math.atan2(-nk[1], -nk[0]), arm=arm, pitch=math.asin(max(-1.0, min(1.0, nk[2]))))
-        robot.move_to(list(p), arm=arm)
+        turn = lambda v, a: v * math.cos(a) + np.cross(axis, v) * math.sin(a) + axis * np.dot(axis, v) * (1 - math.cos(a))
+        path = [c + turn(h - c, q * k / 8) for k in range(1, 9)]
+    if o['joint'] == 'prismatic' and robot.get_state()['mobile']:   # back up, pulling the drawer along
+        b = robot.get_state()['base']
+        robot.move_base(b[0] + n[0] * abs(q), b[1] + n[1] * abs(q), b[2])
+    else:
+        for p in path:
+            robot.move_to(list(p), arm=arm)
     robot.open_gripper(arm=arm)
     return robot.get_object(name)['open_fraction'] >= 0.45
 
 def transfer(name, target):
+    if robot.get_state()['mobile']:
+        return move(name, target)
     o, t = robot.get_object(name)['position'], robot.get_object(target)['position']
     first, second = robot.best_arm([o]), robot.best_arm([t])
     if first == second:
@@ -616,11 +633,11 @@ def make_llm(spec: str | None) -> LLM:
 
 def available_models() -> list[str]:
     return ["mock", *BROWSER_MODELS]
-`,de=`from .agentic import Agentic
+`,fe=`from .agentic import Agentic
 from .scripted import Scripted
 
 POLICIES = {p.name: p for p in (Agentic, Scripted)}     # scripted: a fixed pick-and-place, for tests
-`,fe=`"""The paper's agentic policy on the arm:  a_k ~ pi(. | tau, rho, h_k),  o_{k+1} = Exec_T(a_k),  h_{k+1} = (h_k, a_k, o_{k+1}).
+`,pe=`"""The paper's agentic policy on the arm:  a_k ~ pi(. | tau, rho, h_k),  o_{k+1} = Exec_T(a_k),  h_{k+1} = (h_k, a_k, o_{k+1}).
 
 The tools T: robot primitives (scene, motion, gripper), execute(code) for anything else, ask_human, done and stop.
 With skills on, save_skill too, and every saved skill becomes a tool: a skill is an action the model saved for
@@ -642,9 +659,9 @@ from .base import Context, Policy
 BUDGET = 30                 # model decisions per episode
 KEEP = 16                   # context entries the model reads besides the first observation (small models' context)
 DONE, STOPPED = "Task complete.", "Stopped: "
-PROMPT = """You control {label} at a table. Each turn you call exactly one tool, read what it returns, and decide again.
-The robot tools move the arms; \`execute\` runs Python against the robot API below, for anything the tools don't cover.
-Units are meters: +x away from the robot's start, +y left, +z up, the table top at z=0.
+PROMPT = """You control {label} {where}. Each turn you call exactly one tool, read what it returns, and decide again.
+The robot tools move the robot; \`execute\` runs Python against the robot API below, for anything the tools don't cover.
+Units are meters: +x away from the robot's start, +y left, +z up, {zero}.
 Call \`done\` when the task is complete, and \`stop\` if it can't be done safely. If the task is unclear, \`ask_human\`.{skills}
 
 {api}"""
@@ -690,12 +707,13 @@ def make_tools(ctx: Context, ns: dict, use_skills: bool) -> dict:
         return f"{text}\\nRelations: {', '.join(sorted(world.relations()))}"
 
     def get_scene():
-        """The objects on the table (position, size, top height, grasp point), their relations (on, inside,
-        holding) and the arms (tool position, what each holds)."""
+        """The objects (position, size, top height, grasp point), their relations (on, inside, holding) and the
+        arms (tool position, what each holds)."""
         state = robot.get_state()
         arms = "; ".join(f"{a}: tool at {[round(v, 3) for v in s['tcp_position']]}, holding {s['holding']}"
                          for a, s in state["arms"].items())
-        return report(f"Objects:\\n{ctx.objects_text()}") + f"\\nArms: {arms}"
+        base = f"\\nBase at {state['base']} (x, y, yaw)." if state.get("base") else ""
+        return report(f"Objects:\\n{ctx.objects_text()}") + f"\\nArms: {arms}" + base
 
     def move_to(x: float, y: float, z: float, arm: str = ""):
         """
@@ -704,7 +722,7 @@ def make_tools(ctx: Context, ns: dict, use_skills: bool) -> dict:
         Args:
             x: Meters, +x away from the robot's start.
             y: Meters, +y to the left.
-            z: Meters above the table top.
+            z: Meters up (from the table top, or the floor in a kitchen).
             arm: "left" or "right" on two-armed robots; empty picks the arm holding something, else the nearest.
         """
         ok = robot.move_to([x, y, z], arm=arm or None)
@@ -734,13 +752,24 @@ def make_tools(ctx: Context, ns: dict, use_skills: bool) -> dict:
 
     def close_gripper(arm: str = ""):
         """
-        Close the gripper on the object at the tool point (the tool point must be at the object's center height).
+        Close the gripper on the object at the tool point (the tool point must be at the object's grasp_point).
 
         Args:
             arm: "left" or "right" on two-armed robots; empty uses the arm that moved last.
         """
         held = robot.close_gripper(arm=arm or None)
         return report(f"Holding {held}." if held else "Grasped nothing.")
+
+    def go_to(name: str):
+        """
+        Drive the base to the spot in front of a counter, appliance or object, facing it. The arms reach only
+        a short way, so drive before working on something.
+
+        Args:
+            name: What to drive to, as get_scene names it.
+        """
+        ok = robot.go_to(name)
+        return report(("Arrived" if ok else "Could not get there") + f"; base at {robot.get_state()['base']}.")
 
     def execute(code: str):
         """
@@ -820,7 +849,8 @@ def make_tools(ctx: Context, ns: dict, use_skills: bool) -> dict:
         tool.__annotations__ = dict(getattr(fn, "__annotations__", {}))
         return tool
 
-    base = [get_scene, move_to, top_grasp, open_gripper, close_gripper, execute, ask_human, done, stop]
+    base = [get_scene] + ([go_to] if world.mobile else []) + [move_to, top_grasp, open_gripper, close_gripper,
+                                                               execute, ask_human, done, stop]
     if use_skills:
         base.append(save_skill)
     builtin = {f.__name__ for f in base}
@@ -852,7 +882,10 @@ class Agentic(Policy):
         ns = ctx.namespace()
         tools = make_tools(ctx, ns, use_skills)
         announce(ctx, tools, use_skills)
-        rho = PROMPT.format(label=ctx.world.emb.label, skills=SKILLS if use_skills else "", api=ctx.robot.doc())
+        kitchen = ctx.world.kind == "kitchen"
+        rho = PROMPT.format(label=ctx.world.emb.label, where="in a kitchen" if kitchen else "at a table",
+                            zero="the floor at z=0" if kitchen else "the table top at z=0",
+                            skills=SKILLS if use_skills else "", api=ctx.robot.doc())
         h = [tools["get_scene"]()]          # the first observation
         for k in range(BUDGET):
             notes = ctx.human.take_notes()
@@ -993,7 +1026,7 @@ class Policy:
 
 
 __all__ = ["Context", "Policy", "strip_fences", "API_DOC"]
-`,pe=`from ..errors import Interrupted
+`,he=`from ..errors import Interrupted
 import re
 
 from ..sim.robot_api import open_unit, pick_and_place
@@ -1032,7 +1065,7 @@ class Scripted(Policy):
                     ctx.log("policy", f"retargeting {a} -> {new[0]}")
                 continue
             i += 1
-`,he=`"""Run the showcase's agentic policy on this machine, with the site's code: robot arms at a table in MuJoCo."""
+`,_e=`"""Run the showcase's agentic policy on this machine, with the site's code: robot arms at a table in MuJoCo."""
 
 from __future__ import annotations
 
@@ -1131,7 +1164,7 @@ from .policies.agentic import announce, make_tools, skills_of
 from .policies.base import Context
 from .sim.embodiments import EMBODIMENTS
 from .sim.robot_api import RobotAPI
-from .sim.scenes import SCENES
+from .sim.scenes import SCENES, embodiments_for
 from .sim.world import World
 
 try:
@@ -1142,12 +1175,7 @@ except ImportError:       # plain Python (no browser)
 
 def scenes() -> dict:
     """Scenes this build can show, with the robots offered in each."""
-    out = {}
-    for name, spec in SCENES.items():
-        if spec.get("kind", "tabletop") != "tabletop":
-            continue           # the kitchen comes with the mobile robots
-        out[name] = [e.name for e in EMBODIMENTS.values() if e.tabletop]
-    return out
+    return {name: embodiments_for(name) for name in SCENES}
 
 
 class Session:
@@ -1274,7 +1302,7 @@ class Session:
 
 
 __all__ = ["Session", "scenes", "skills_of"]
-`,_e="",ge=`"""Robots for the MuJoCo world, from MuJoCo Menagerie (public/mujoco/<dir>/, see scripts/vendor_menagerie.py).
+`,ge="",be=`"""Robots for the MuJoCo world, from MuJoCo Menagerie (public/mujoco/<dir>/, see scripts/vendor_menagerie.py).
 
 A robot file is attached into the scene under a prefix, so two copies can share one scene (bimanual).
 Names in Arm (joints, actuators, bodies) are as in the robot's own XML; the world adds the prefix.
@@ -1295,6 +1323,7 @@ class Robot:
     pos: tuple = (0.0, 0.0, 0.0)
     rpy: tuple = (0.0, 0.0, 0.0)
     key: str | None = "home"       # keyframe with the start pose
+    riser: tuple | None = None     # (body, height): mount that body higher, on a column
 
 
 @dataclass
@@ -1314,9 +1343,14 @@ class Arm:
     finger_closed: float = 0.0
     down_rpy: tuple = (math.pi, 0.0, 0.0)    # hand orientation that points the tool straight down
     home: tuple | None = None      # joint values; None: the robot file's keyframe
-    gripper: str = "parallel"
-    orient: bool = True
+    gripper: str = "parallel"      # "parallel", or "hand": fingers curl and the object attaches (no finger contact)
+    orient: bool = True            # False: position-only IK (the hand keeps a natural orientation)
     max_width: float = 0.08
+    hand_actuators: list[str] = field(default_factory=list)   # a hand: every finger actuator, with these poses
+    hand_open: tuple = ()
+    hand_closed: tuple = ()
+    no_collide: str | None = None  # body whose subtree passes through objects (a hand grasps by attaching)
+    base_body: str | None = None   # where the arm starts, for "the nearest arm" (default: the robot's root)
 
 
 @dataclass
@@ -1331,6 +1365,12 @@ class Embodiment:
     table_front: float = -0.6      # x of the table edge nearest the robot
     floor_z: float = -0.75
     scene_offset: tuple = (0.0, 0.0)
+    fixed_base: bool = False       # drop the root's free joint (a humanoid standing without a balance controller)
+    base_joints: tuple = ()        # x, y, yaw joints of a base that drives (in the kitchen); added to fixed_base robots
+    footprint: float = 0.3         # base radius for path planning
+    base_height: float = 1.6       # planning ignores what is higher (a low base drives under a counter's overhang)
+    standoff: float = 0.5          # base to target when parking to work on something
+    gait: bool = False             # swing the legs while the base slides (cosmetic)
     extra: dict = field(default_factory=dict)
 
 
@@ -1366,6 +1406,29 @@ def _aloha(side: str, robot: int, home=None) -> Arm:
 
 
 # tool point 0.2-0.25 m from the base toward the table centre, 0.15-0.18 m up, pointing down (IK, random starts)
+def _g1(side: str) -> Arm:
+    s = 1 if side == "left" else -1
+    hand = ["thumb_0", "thumb_1", "thumb_2", "middle_0", "middle_1", "index_0", "index_1"]
+    return Arm(name=side, robot=0, joints=[f"{side}_{j}_joint" for j in (
+                   "shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")],
+               actuators=[f"{side}_{j}_joint" for j in (
+                   "shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")],
+               hand=f"{side}_wrist_yaw_link", tcp=(0.1, -0.03 * s, 0.0), fingers=[f"{side}_hand_thumb_2_link", f"{side}_hand_index_1_link"],
+               gripper_actuator=f"{side}_hand_thumb_0_joint", open_ctrl=0.0, closed_ctrl=0.0, gripper="hand", orient=False,
+               hand_actuators=[f"{side}_hand_{j}_joint" for j in hand], hand_open=(0.0,) * 7,
+               hand_closed=(0.0, 0.6 * s, 1.0 * s, -1.0 * s, -1.0 * s, -1.0 * s, -1.0 * s),
+               no_collide=f"{side}_wrist_roll_link", home=(0.2, 0.2 * s, 0.0, 1.28, 0.0, 0.0, 0.0), max_width=0.1,
+               base_body=f"{side}_shoulder_pitch_link")
+
+
+def _tidybot() -> Arm:
+    return Arm(name="arm", robot=0, joints=[f"joint_{i}" for i in range(1, 8)], actuators=[f"joint_{i}" for i in range(1, 8)],
+               hand="bracelet_link", tcp=(0.0, 0.0, -0.181525), fingers=["left_pad", "right_pad"],
+               gripper_actuator="fingers_actuator", open_ctrl=0.0, closed_ctrl=255.0,
+               finger_joints=["right_driver_joint", "left_driver_joint"], finger_open=0.0, finger_closed=0.8,
+               down_rpy=(0.0, 0.0, 0.0), max_width=0.085, home=(0.0, 0.172, 3.142, -1.885, 0.0, -1.085, 1.571))   # tool 0.35 m ahead, 1 m up
+
+
 HOMES: dict[str, dict[str, tuple]] = {
     "piper": {"left": (-0.754, 1.433, -1.06, 0.0, 1.22, 0.0), "right": (0.731, 1.423, -1.065, 0.017, 1.22, 0.0)},
     "yam": {"left": (-0.811, 1.316, 1.347, -1.571, -0.027, 1.568), "right": (0.794, 1.329, 1.358, -1.571, 0.0, 1.571)},
@@ -1390,8 +1453,20 @@ EMBODIMENTS = {
         robots=[Robot("aloha", "aloha.xml", "left/base_link", "aL/", key=None),
                 Robot("aloha", "aloha.xml", "right/base_link", "aR/", key=None)],
         arms=[_aloha("left", 0, HOMES.get("aloha", {}).get("left")), _aloha("right", 1, HOMES.get("aloha", {}).get("right"))]),
+    "g1": Embodiment(          # pelvis fixed at the table, sliding on the floor in the kitchen; the hands attach what they close on
+        "g1", "Unitree G1 (humanoid)", kind="humanoid", fixed_base=True, table_front=-0.2, floor_z=-0.85,
+        base_joints=("base_x", "base_y", "base_yaw"), footprint=0.2, standoff=0.25, gait=True,
+        scene_offset=(-0.12, 0.0),     # its arms are short: the objects move toward it, the table is counter height
+        robots=[Robot("unitree_g1", "g1_with_hands.xml", "pelvis", "g1/", (-0.36, 0.0, -0.85), key=None)],
+        arms=[_g1("left"), _g1("right")]),
+    "tidybot": Embodiment(     # Stanford TidyBot: a Kinova Gen3 with a Robotiq 2F-85 on a holonomic base
+        "tidybot", "TidyBot (mobile)", kind="mobile", tabletop=False, footprint=0.38, standoff=0.5, base_height=0.4,
+        base_joints=("joint_x", "joint_y", "joint_th"),
+        # the arm on a riser: from the stock 0.335 m mount it can't point down at counter height (0.9 m)
+        robots=[Robot("stanford_tidybot", "tidybot.xml", "base_link", "tb/", key=None, riser=("gen3/base_link", 0.4))],
+        arms=[_tidybot()]),
 }
-`,be=`"""The MuJoCo side of the world, on the mujoco package: compile scenes, step, IK, contacts, grasp welds,
+`,ye=`"""The MuJoCo side of the world, on the mujoco package: compile scenes, step, IK, contacts, grasp welds,
 checkpoints, and the geometry and poses a renderer draws.
 
 A line-for-line port of site/frontend/src/mj/sim_host.js (the browser's host on MuJoCo's WASM build), so
@@ -1604,18 +1679,23 @@ class SimHost:
             out.append(L([int(c.geom1), int(c.geom2), float(c.frame[0]), float(c.frame[1]), float(c.frame[2]), float(c.dist)]))
         return out
 
-    # grasp welds: an equality defined inactive in the XML, switched on holding body2 where it is now
-    def weld(self, name: str, active: bool) -> None:
+    # grasp welds: an equality defined inactive in the XML, switched on holding body2 where it is now. A connect
+    # (a handle) is a ball joint at \`point\` (world), so a door can turn about the grasp
+    def weld(self, name: str, active: bool, point=None) -> None:
         m = self.model
         e = self.id("equality", name)
         if e < 0:
             raise ValueError(f"no equality {name}")
         if active:
             a, b = self.body(int(m.eq_obj1id[e])), self.body(int(m.eq_obj2id[e]))
-            inv = _conj(np.array(a.quat))
-            rel = _rotate(inv, np.array(b.pos) - np.array(a.pos))
-            rq = _mulq(inv, np.array(b.quat))     # x y z w
-            row = [0, 0, 0, *rel, rq[3], rq[0], rq[1], rq[2], 1]
+            if m.eq_type[e] == mujoco.mjtEq.mjEQ_CONNECT:
+                p = np.array(point if point is not None else b.pos, dtype=float)
+                row = [*_rotate(_conj(np.array(a.quat)), p - np.array(a.pos)), *_rotate(_conj(np.array(b.quat)), p - np.array(b.pos))]
+            else:
+                inv = _conj(np.array(a.quat))
+                rel = _rotate(inv, np.array(b.pos) - np.array(a.pos))
+                rq = _mulq(inv, np.array(b.quat))     # x y z w
+                row = [0, 0, 0, *rel, rq[3], rq[0], rq[1], rq[2], 1]
             m.eq_data[e, :len(row)] = row
         self.data.eq_active[e] = 1 if active else 0
 
@@ -1714,7 +1794,194 @@ def _mat2quat(m) -> list[float]:
         q = [(c + g) / s, (f + h) / s, s / 4, (d - b) / s]
     n = np.linalg.norm(q)
     return [float(v / n) for v in q]
-`,ye=`"""The API that LLM-written code calls. Same functions on every embodiment.
+`,we=`"""A kitchen in MJCF: a wall oven in a tall unit, a counter run over a drawer unit and a cabinet; a fridge; a
+microwave on the counter; an island. Floor at z=0. Fronts face -x (toward the robot's start).
+
+Each unit that opens is a static carcass body with one moving child (door or drawer) on a hinge or slide joint;
+the handle is a geom of the moving body. Ported from the PyBullet showcase, with the oven raised and the cabinet
+narrowed so a humanoid and a wide mobile base can both open everything.
+"""
+
+from __future__ import annotations
+
+FRONT = 1.4          # x of the counter fronts
+DEPTH = 0.58
+COUNTER_H = 0.9      # top of the counter slab
+T = 0.02             # panel thickness
+ISLAND_X = -0.3      # island center; its far edge leaves a 1.3 m aisle to the counter
+
+WHITE = [0.93, 0.92, 0.89, 1]
+GRANITE = [0.24, 0.24, 0.26, 1]
+STEEL = [0.72, 0.73, 0.75, 1]
+DARK = [0.16, 0.16, 0.18, 1]
+GLASS = [0.1, 0.12, 0.15, 1]
+WOOD = [0.62, 0.52, 0.40, 1]
+FRIDGE = [0.85, 0.86, 0.87, 1]
+FLOOR = [0.8, 0.78, 0.74, 1]
+
+
+def _v(x) -> str:
+    return " ".join(f"{float(a):.4g}" for a in x)
+
+
+def _geom(q, name=None, at=(0, 0, 0)) -> str:
+    pos = [a + b + c for a, b, c in zip(at, q.get("pos", (0, 0, 0)), q.get("offset", (0, 0, 0)))]
+    collide = "" if q.get("collide", True) else ' contype="0" conaffinity="0"'
+    mass = f' mass="{q["mass"]}"' if "mass" in q else ""
+    label = f' name="{name}"' if name else ""
+    return (f'<geom{label} type="box" size="{_v(q["half"])}" pos="{_v(pos)}" rgba="{_v(q["rgba"])}"{mass}{collide}/>')
+
+
+def carcass(width, height, shelf=None, color=WHITE):
+    """Box open at the front, in the unit frame (x into the unit, origin front-bottom-center)."""
+    w2 = width / 2
+    parts = [
+        {"pos": (DEPTH / 2, w2 - T / 2, height / 2), "half": (DEPTH / 2, T / 2, height / 2), "rgba": color},
+        {"pos": (DEPTH / 2, -w2 + T / 2, height / 2), "half": (DEPTH / 2, T / 2, height / 2), "rgba": color},
+        {"pos": (DEPTH / 2, 0, 0.09), "half": (DEPTH / 2, w2, T / 2), "rgba": color},
+        {"pos": (0.04, 0, 0.04), "half": (0.01, w2, 0.04), "rgba": DARK},
+        {"pos": (DEPTH / 2, 0, height - T / 2), "half": (DEPTH / 2, w2, T / 2), "rgba": color},
+        {"pos": (DEPTH - T / 2, 0, height / 2), "half": (T / 2, w2, height / 2), "rgba": color},     # back
+    ]
+    if shelf:
+        parts.append({"pos": (DEPTH / 2, 0, shelf), "half": (DEPTH / 2 - 0.02, w2 - T, T / 2), "rgba": color})
+    return parts
+
+
+def side_door(width, z0, z1, hinge_left=True, color=WHITE, handle_z=None, handle_half=0.1):
+    """A door hinged on a vertical edge at the front plane: (moving part, its children, joint).
+    Hinged on the +y side it opens outward (toward -x) with negative angles."""
+    s = 1 if hinge_left else -1
+    h = z1 - z0
+    hz = handle_z if handle_z is not None else h * 0.75     # above the door's bottom edge
+    door = {"pos": (-T / 2, s * width / 2, z0), "half": (T / 2, width / 2 - 0.005, h / 2),
+            "offset": (0, -s * width / 2, h / 2), "rgba": color, "mass": 1.0}
+    kids = [{"handle": True, "pos": (-0.045, -s * (width - 0.05), hz), "half": (0.01, 0.01, handle_half), "rgba": STEEL},
+            {"pos": (-0.025, -s * (width - 0.05), hz), "half": (0.012, 0.008, 0.6 * handle_half), "rgba": STEEL,
+             "collide": False}]
+    lim = (-1.9, 0.0) if s > 0 else (0.0, 1.9)
+    return door, kids, {"type": "revolute", "axis": (0, 0, 1), "limits": lim, "sign": -s, "width": width}
+
+
+def _unit(name, pos, fixed, moving, kids, joint, friction):
+    """MJCF for one unit, and what the world needs to know about it."""
+    jt = "hinge" if joint["type"] == "revolute" else "slide"
+    lo, hi = joint["limits"]
+    inner = "".join(_geom({**q, "mass": q.get("mass", 0.05)}, f"{name}/handle" if q.get("handle") else None)
+                    for q in kids)
+    xml = (f'<body name="{name}" pos="{_v(pos)}">' + "".join(_geom(q) for q in fixed) +
+           f'<body name="{name}/front" pos="{_v(moving["pos"])}">'
+           f'<joint name="{name}/joint" type="{jt}" axis="{_v(joint["axis"])}" range="{lo} {hi}" damping="2" '
+           f'frictionloss="{friction}" armature="0.05"/>'
+           + _geom({**moving, "pos": (0, 0, 0)}) + inner + "</body></body>")
+    return xml, {"type": joint["type"], "axis": list(joint["axis"]), "limits": (lo, hi), "sign": joint["sign"],
+                 "width": joint.get("width")}
+
+
+def build() -> tuple[str, dict]:
+    """(worldbody MJCF, {"units": name -> joint info, "furniture": name -> kind, "objects": [specs], "walls": [bodies]})."""
+    xml, units = [], {}
+    xml.append(f'<geom name="floor" type="plane" size="2.6 2.6 0.1" rgba="{_v(FLOOR)}"/>')
+    # the wall behind the counter run, deep enough that nothing plans a path behind it
+    xml.append(f'<body name="wall" pos="{FRONT + DEPTH + 0.32} 0 1.1"><geom type="box" size="0.3 2.6 1.1" rgba="0.9 0.89 0.86 1"/></body>')
+    carcass_h = COUNTER_H - 0.04
+    xml.append(f'<body name="counter" pos="{_v((FRONT + DEPTH / 2 - 0.02, 0.18, COUNTER_H - 0.02))}">'
+               f'<geom type="box" size="{_v((DEPTH / 2 + 0.02, 0.88, 0.02))}" rgba="{_v(GRANITE)}"/></body>')
+    xml.append(f'<body name="plain cabinet" pos="{_v((FRONT + DEPTH / 2, 0.725, carcass_h / 2))}">'
+               f'<geom type="box" size="{_v((DEPTH / 2, 0.325, carcass_h / 2))}" rgba="{_v(WHITE)}"/></body>')
+    xml.append(f'<body name="island" pos="{_v((ISLAND_X, 0, COUNTER_H / 2))}">'
+               f'<geom type="box" size="{_v((0.3, 0.5, COUNTER_H / 2))}" rgba="{_v(WOOD)}"/></body>')
+
+    def add(name, pos, fixed, moving, kids, joint, friction):
+        x, info = _unit(name, pos, fixed, moving, kids, joint, friction)
+        xml.append(x)
+        units[name] = info
+
+    # wall oven in a tall unit: door hinged at the bottom (0.72 m), handle at 1.16 m
+    fixed = carcass(0.6, 2.0) + [
+        {"pos": (DEPTH / 2, 0, 0.71), "half": (DEPTH / 2 - 0.02, 0.28, T / 2), "rgba": DARK},     # oven floor
+        {"pos": (DEPTH / 2, 0, 1.25), "half": (DEPTH / 2 - 0.02, 0.28, T / 2), "rgba": DARK},     # oven top
+        {"pos": (DEPTH - 0.03, 0, 0.98), "half": (0.01, 0.28, 0.26), "rgba": DARK},                # oven back
+        {"pos": (-T / 2, 0, 0.4), "half": (T / 2, 0.29, 0.3), "rgba": WHITE},                     # fronts
+        {"pos": (-T / 2, 0, 1.31), "half": (T / 2, 0.29, 0.05), "rgba": DARK},
+        {"pos": (-T / 2, 0, 1.68), "half": (T / 2, 0.29, 0.3), "rgba": WHITE}]
+    door = {"pos": (-T / 2, 0, 0.72), "half": (T / 2, 0.29, 0.26), "offset": (0, 0, 0.26), "rgba": STEEL, "mass": 2.0}
+    kids = [{"pos": (-0.012, 0, 0.28), "half": (0.002, 0.2, 0.12), "rgba": GLASS, "collide": False},
+            {"handle": True, "pos": (-0.05, 0, 0.44), "half": (0.01, 0.22, 0.01), "rgba": STEEL},
+            {"pos": (-0.03, 0, 0.44), "half": (0.012, 0.2, 0.006), "rgba": STEEL, "collide": False}]
+    add("oven", (FRONT, -1.0, 0), fixed, door, kids, {"type": "revolute", "axis": (0, 1, 0), "limits": (-1.5, 0.0), "sign": -1}, 6.0)
+
+    # drawer unit: a wide top drawer over a closed lower front
+    dz, w2 = 0.62, 0.35
+    fixed = carcass(2 * w2, carcass_h) + [{"pos": (-T / 2, 0, 0.35), "half": (T / 2, w2 - 0.005, 0.26), "rgba": WHITE}]
+    drawer = {"pos": (0, 0, dz), "half": (0.23, w2 - 0.03, 0.008), "offset": (0.25, 0, 0.0), "rgba": WHITE, "mass": 1.0}
+    kids = [{"pos": (-T / 2, 0, 0.09), "half": (T / 2, w2 - 0.005, 0.1), "rgba": WHITE},
+            {"pos": (0.25, w2 - 0.035, 0.05), "half": (0.23, 0.008, 0.05), "rgba": WHITE},
+            {"pos": (0.25, -w2 + 0.035, 0.05), "half": (0.23, 0.008, 0.05), "rgba": WHITE},
+            {"pos": (0.47, 0, 0.05), "half": (0.008, w2 - 0.03, 0.05), "rgba": WHITE},
+            {"handle": True, "pos": (-0.055, 0, 0.12), "half": (0.01, 0.1, 0.01), "rgba": STEEL},
+            {"pos": (-0.035, 0, 0.12), "half": (0.012, 0.08, 0.006), "rgba": STEEL, "collide": False}]
+    add("top drawer", (FRONT, -0.35, 0), fixed, drawer, kids, {"type": "prismatic", "axis": (1, 0, 0), "limits": (-0.38, 0.0), "sign": -1}, 8.0)
+
+    # cabinet with a shelf; one narrow door hinged on its left (+y) edge
+    door, kids, joint = side_door(0.4, 0.1, carcass_h - 0.02, handle_z=0.66)
+    add("cabinet", (FRONT, 0.2, 0), carcass(0.4, carcass_h, shelf=0.45), door, kids, joint, 2.0)
+
+    # microwave on the counter, door hinged on the left
+    mw_w, mw_h = 0.48, 0.3
+    fixed = [{"pos": (0.18, mw_w / 2 - T / 2, mw_h / 2), "half": (0.18, T / 2, mw_h / 2), "rgba": DARK},
+             {"pos": (0.18, -mw_w / 2 + T / 2, mw_h / 2), "half": (0.18, T / 2, mw_h / 2), "rgba": DARK},
+             {"pos": (0.18, 0, T / 2), "half": (0.18, mw_w / 2, T / 2), "rgba": DARK},
+             {"pos": (0.18, 0, mw_h - T / 2), "half": (0.18, mw_w / 2, T / 2), "rgba": DARK},
+             {"pos": (0.36 - T / 2, 0, mw_h / 2), "half": (T / 2, mw_w / 2, mw_h / 2), "rgba": DARK}]
+    door, kids, joint = side_door(mw_w, 0.0, mw_h, color=GLASS, handle_z=0.15, handle_half=0.08)
+    add("microwave", (FRONT + 0.15, 0.75, COUNTER_H), fixed, door, kids, joint, 1.0)
+
+    # fridge, door hinged on its left (+y) edge
+    fr_w, fr_h = 0.65, 1.8
+    door, kids, joint = side_door(fr_w, 0.1, fr_h - 0.02, color=FRIDGE, handle_z=0.95, handle_half=0.25)
+    add("fridge", (FRONT, 1.45, 0), carcass(fr_w, fr_h, shelf=0.9, color=FRIDGE), door, kids, joint, 2.0)
+
+    def box(name, x, y, z, size, rgba, mass=0.15, yaw=0.0):
+        return {"name": name, "shape": "box", "size": size, "rgba": rgba, "pos": [x, y, z], "mass": mass, "yaw": yaw}
+
+    def cyl(name, x, y, z, r, h, rgba, mass=0.15):
+        return {"name": name, "shape": "cylinder", "radius": r, "height": h, "rgba": rgba, "pos": [x, y, z], "mass": mass}
+
+    def ball(name, x, y, z, r, rgba, mass=0.05):
+        return {"name": name, "shape": "sphere", "radius": r, "rgba": rgba, "pos": [x, y, z], "mass": mass}
+
+    F, C, I = FRONT, COUNTER_H, ISLAND_X + 0.05     # I: island positions as in the PyBullet kitchen (island at -0.05)
+    objects = [
+        # island
+        {"name": "bowl", "shape": "bowl", "radius": 0.07, "height": 0.05, "rgba": [0.9, 0.9, 0.87, 1], "pos": [I - 0.2, 0.17, C]},
+        {"name": "plate", "shape": "bowl", "radius": 0.1, "height": 0.015, "rgba": [0.96, 0.96, 0.95, 1], "pos": [I - 0.15, -0.25, C]},
+        ball("apple", I - 0.27, 0.38, C, 0.036, [0.8, 0.1, 0.1, 1]),
+        box("banana", I - 0.26, -0.01, C, [0.035, 0.17, 0.035], [0.95, 0.85, 0.25, 1], 0.07),
+        cyl("mug", I - 0.05, 0.35, C, 0.04, 0.09, [0.2, 0.4, 0.8, 1], 0.12),
+        # counter
+        cyl("coffee can", F + 0.12, -0.3, C, 0.035, 0.13, [0.55, 0.15, 0.1, 1], 0.4),
+        box("cracker box", F + 0.4, -0.55, C, [0.06, 0.16, 0.21], [0.85, 0.2, 0.15, 1], 0.41),
+        box("sugar box", F + 0.4, 0.3, C, [0.04, 0.09, 0.175], [0.95, 0.9, 0.55, 1], 0.5),
+        box("sponge", F + 0.12, 0.15, C, [0.07, 0.11, 0.03], [0.55, 0.8, 0.25, 1], 0.01),
+        # top drawer (its floor is at z=0.628)
+        box("spoon", F + 0.25, -0.55, dz + 0.008, [0.15, 0.025, 0.012], [0.78, 0.79, 0.81, 1], 0.03),
+        box("fork", F + 0.25, -0.35, dz + 0.008, [0.15, 0.025, 0.012], [0.7, 0.71, 0.74, 1], 0.03),
+        box("knife", F + 0.25, -0.15, dz + 0.008, [0.17, 0.02, 0.012], [0.6, 0.61, 0.64, 1], 0.03),
+        # cabinet: shelf and floor
+        cyl("soup can", F + 0.2, 0.1, 0.46, 0.033, 0.1, [0.8, 0.15, 0.15, 1], 0.35),
+        cyl("tuna can", F + 0.2, 0.28, 0.46, 0.042, 0.033, [0.3, 0.4, 0.7, 1], 0.17),
+        box("gelatin box", F + 0.22, 0.1, 0.1, [0.028, 0.085, 0.073], [0.85, 0.3, 0.5, 1], 0.1),
+        box("pudding box", F + 0.22, 0.28, 0.1, [0.035, 0.11, 0.089], [0.5, 0.3, 0.2, 1], 0.19),
+        # fridge: shelf and floor
+        box("mustard bottle", F + 0.22, 1.3, 0.91, [0.05, 0.09, 0.19], [0.95, 0.8, 0.1, 1], 0.6),
+        ball("lemon", F + 0.2, 1.5, 0.91, 0.027, [0.95, 0.9, 0.2, 1], 0.03),
+        ball("orange", F + 0.35, 1.58, 0.91, 0.037, [1.0, 0.55, 0.05, 1], 0.05),
+        ball("peach", F + 0.22, 1.35, 0.1, 0.03, [1.0, 0.7, 0.45, 1], 0.03),
+    ]
+    furniture = {"counter": "surface", "island": "surface", "plain cabinet": "furniture"}
+    return "".join(xml), {"units": units, "furniture": furniture, "objects": objects, "walls": ["wall"]}
+`,ke=`"""The API that LLM-written code calls. Same functions on every embodiment.
 
 (Browser copy of site/backend/app/sim/robot_api.py, on the MuJoCo world.)
 
@@ -1730,7 +1997,7 @@ import math
 import numpy as np
 
 from .robot_doc import ARTICULATED_DOC, MOBILE_DOC
-from .world import ArmState, World, quat_from_euler
+from .world import ArmState, World
 
 API_DOC = """\\
 Robot API (call as \`robot.<fn>\`). World frame: +x forward (away from the robot's start), +y left, +z up, {zero}. Units: meters, radians.
@@ -1740,7 +2007,7 @@ Robot API (call as \`robot.<fn>\`). World frame: +x forward (away from the robot
   On two-armed robots each arm reaches mostly its own side: to move an object across, set it down in the middle and use the other arm.
 - robot.objects() -> list of object names in the scene.
 - robot.get_object(name) -> {name, position [x,y,z] (center; for containers the bottom center), yaw, dimensions [dx,dy,dz], top_z,
-  grasp_point [x,y,z] (where to close the fingers; differs from position for curved objects), grasp_yaw, container}.
+  grasp_point [x,y,z] (where to close the fingers: the center, or near the top of a tall object), grasp_yaw, container}.
 - robot.get_state(arm=None) -> {arm, tcp_position, holding, gripper, arms: {name: {tcp_position, holding}}}.
 - robot.move_to(xyz, arm=None): move the tool point in a straight line to [x, y, z], keeping orientation. Returns True if reached.
 - robot.top_grasp(yaw=0.0, arm=None): point the tool straight down, fingers closing along world direction \`yaw\`.
@@ -1749,7 +2016,7 @@ Robot API (call as \`robot.<fn>\`). World frame: +x forward (away from the robot
 - robot.close_gripper(arm=None): grasp the object at the tool point. Returns its name, or None.
 - robot.home(arm=None): return one arm (or all) to the start pose.
 \`arm\` is optional: without it the arm holding something keeps going, otherwise the arm nearest the target is used.
-The tool point must be at the object's center height (or its top for suction) to grasp it.
+The tool point must be at the object's grasp_point (or its top for suction) to grasp it.
 Place objects by moving above the target, lowering until the held object is just above the surface, then opening.
 \`math\` and \`np\` are available. Use print() to report what you observe.
 """
@@ -1851,7 +2118,7 @@ class RobotAPI:
         a = self._arm(arm)
         if not a.spec.orient:
             return True
-        quat = quat_from_euler([0.0, math.pi / 2 + float(pitch), float(yaw)])
+        quat = self._w.side_quat(a, float(yaw), float(pitch))
         self._yaw = None
         return self._w.move_tcp(a, self._w.tcp_pose(a)[0], quat)
 
@@ -1864,10 +2131,23 @@ class RobotAPI:
     def go_to(self, name: str, standoff: float | None = None) -> bool:
         if not self._w.mobile:
             return True
-        pose = self._w.stand_point(name, standoff)
+        w = self._w
+        pose = w.stand_point(name, standoff)
         if pose is None:
             print(f"go_to: WARNING no free spot in front of {name}")
             return False
+        for a in w.arms.values():          # tuck free arms before driving
+            if not a.attached:
+                w.move_joints(a, a.home)
+        holder = next((a for a in w.arms.values() if a.attached), None)
+        if holder is not None and len(w.arms) > 1:     # step aside so the arm holding something faces the target
+            bx, by, byaw = w.base_pose
+            dx, dy = w.arm_base_xy(holder) - np.array([bx, by])
+            side = -math.sin(byaw) * dx + math.cos(byaw) * dy
+            x, y, yaw = pose
+            shifted = (x + math.sin(yaw) * side, y - math.cos(yaw) * side, yaw)
+            if w.move_base(*shifted)[0]:
+                return True
         return self.move_base(*pose)
 
     def open_gripper(self, arm: str | None = None) -> None:
@@ -1889,6 +2169,8 @@ class RobotAPI:
 
 def pick_and_place(robot: RobotAPI, obj: str, target: str) -> bool:
     """Reference skill used by the scripted policy. Mirrors the mock LLM's code (llm/client.py)."""
+    if robot.get_state()["mobile"]:      # drive to each; the arm nearest the object once there
+        return _move(robot, obj, target, None)
     o, t = robot.get_object(obj), robot.get_object(target)
     first, second = robot.best_arm([o["position"]]), robot.best_arm([t["position"]])
     if first == second:
@@ -1908,11 +2190,12 @@ def _free_spot(robot: RobotAPI, x: float, z: float = 0.0) -> list[float]:
     return [x, 0.0, z]
 
 
-def _move(robot: RobotAPI, obj: str, target, arm: str) -> bool:
+def _move(robot: RobotAPI, obj: str, target, arm: str | None) -> bool:
     """Pick obj and put it on target (an object name, or a table point [x, y, 0])."""
     if robot.get_state()["mobile"]:
         robot.go_to(obj)
     o = robot.get_object(obj)
+    arm = arm or robot.best_arm([o["position"]])
     x, y, z = o["grasp_point"]
     robot.move_to([x, y, z + 0.1], arm=arm)
     robot.open_gripper(arm=arm)
@@ -1927,10 +2210,13 @@ def _move(robot: RobotAPI, obj: str, target, arm: str) -> bool:
             robot.go_to(target)
         t = robot.get_object(target)
         tx, ty, _ = t["position"]
+        if t["kind"] == "surface" and robot.get_state()["mobile"]:    # a counter: the spot in front of the robot
+            b, half = robot.get_state()["base"], [d / 2 - 0.15 for d in t["dimensions"][:2]]
+            tx, ty = (min(max(b[k], t["position"][k] - half[k]), t["position"][k] + half[k]) for k in (0, 1))
         base = t["position"][2] + 0.02 if t["container"] else t["top_z"] + 0.01
     else:
         tx, ty, base = target[0], target[1], target[2] + 0.005
-    place_z = base + o["dimensions"][2] / 2 + (o["dimensions"][2] / 2 if suction else 0)
+    place_z = base + (o["dimensions"][2] if suction else z - (o["top_z"] - o["dimensions"][2]))   # held this high above its bottom
     robot.move_to([tx, ty, place_z + 0.08], arm=arm)
     robot.move_to([tx, ty, place_z], arm=arm)
     robot.open_gripper(arm=arm)
@@ -1939,38 +2225,41 @@ def _move(robot: RobotAPI, obj: str, target, arm: str) -> bool:
 
 
 def open_unit(robot: RobotAPI, name: str, fraction: float | None = None) -> bool:
-    """Reference skill: grab the handle, pull a drawer straight out or swing a door around its hinge."""
+    """Reference skill: grab the handle, pull a drawer straight out or swing a door around its hinge.
+    The grasp holds the handle at a point, so the door can turn while the gripper keeps its orientation."""
     if robot.get_state()["mobile"]:
         robot.go_to(name)
     o = robot.get_object(name)
     h, n = np.array(o["handle"]), np.array(o["front_normal"])
     arm = robot.best_arm([o["handle"]])
-    yaw0 = math.atan2(-n[1], -n[0])
+    yaw = math.atan2(-n[1], -n[0])
+    if robot.get_state()["mobile"]:     # point along the line from the base, up to 60 deg off the front: easier to reach
+        b = robot.get_state()["base"]
+        off = (math.atan2(h[1] - b[1], h[0] - b[0]) - yaw + math.pi) % (2 * math.pi) - math.pi
+        yaw += max(-1.05, min(1.05, off))
+    d = np.array([-math.cos(yaw), -math.sin(yaw), 0.0])
     robot.open_gripper(arm=arm)
-    robot.move_to(list(h + n * 0.15), arm=arm)
-    robot.side_grasp(yaw0, arm=arm)
-    robot.move_to(list(h + n * 0.15), arm=arm)
+    robot.side_grasp(yaw, arm=arm)    # turn the gripper first: pointing down it can't get close
+    robot.move_to(list(h + d * 0.15), arm=arm)
     robot.move_to(list(h), arm=arm)
     if robot.close_gripper(arm=arm) != name:
         return False
-    fraction = fraction or (0.8 if o["joint"] == "prismatic" else 0.6)   # doors: far enough to reach inside
-    q = o["open_limit"] * fraction
+    q = o["open_limit"] * (fraction or (0.8 if o["joint"] == "prismatic" else 0.6))   # doors: far enough to reach inside
     if o["joint"] == "prismatic":
-        steps = [(h + n * abs(q) * k / 4, n) for k in range(1, 5)]
+        path = [h + n * abs(q) * k / 4 for k in range(1, 5)]
     else:
-        hinge, axis = np.array(o["hinge"]), np.array(o["axis"]) / np.linalg.norm(o["axis"])
-
-        def rot(v, a):   # Rodrigues: v turned by a around axis
-            return v * math.cos(a) + np.cross(axis, v) * math.sin(a) + axis * np.dot(axis, v) * (1 - math.cos(a))
-        steps = [(hinge + rot(h - hinge, q * k / 8), rot(n, q * k / 8)) for k in range(1, 9)]
-    for p, nk in steps:   # keep the gripper pointing into the handle as the front turns
-        robot.side_grasp(math.atan2(-nk[1], -nk[0]), arm=arm, pitch=math.asin(max(-1.0, min(1.0, nk[2]))))
-        robot.move_to(list(p), arm=arm)
+        c, axis = np.array(o["hinge"]), np.array(o["axis"]) / np.linalg.norm(o["axis"])
+        turn = lambda v, a: v * math.cos(a) + np.cross(axis, v) * math.sin(a) + axis * np.dot(axis, v) * (1 - math.cos(a))
+        path = [c + turn(h - c, q * k / 8) for k in range(1, 9)]
+    if o["joint"] == "prismatic" and robot.get_state()["mobile"]:    # back the base up, pulling the drawer along
+        b = robot.get_state()["base"]
+        robot.move_base(b[0] + n[0] * abs(q), b[1] + n[1] * abs(q), b[2])
+    else:
+        for p in path:
+            robot.move_to(list(p), arm=arm)
     robot.open_gripper(arm=arm)
-    p, nk = steps[-1]
-    robot.move_to(list(p + nk * 0.1), arm=arm)
     return robot.get_object(name)["open_fraction"] >= 0.45
-`,we=`"""Extra API text for mobile robots and scenes with things that open (added by RobotAPI.doc())."""
+`,ve=`"""Extra API text for mobile robots and scenes with things that open (added by RobotAPI.doc())."""
 
 MOBILE_DOC = """\\
 Mobile base (this robot can drive; arms only reach about {reach} m from the base, so drive first):
@@ -1987,7 +2276,7 @@ Things that open (kind "articulated": oven, drawer, cabinet, fridge, microwave).
   close_gripper() at a handle grabs it; moving the tool then pulls the door or drawer. A drawer slides along
   front_normal; a door swings on an arc around its hinge axis. open_gripper() lets go.
 """
-`,ke=`"""Run LLM-written code against the robot API.
+`,xe=`"""Run LLM-written code against the robot API.
 
 Visitors steer the model (task text, corrections), so model code is untrusted. Layers:
 1. The process that runs it holds no secrets: the server has no model keys (models run in the visitor's browser).
@@ -2110,7 +2399,7 @@ def run_code(code: str, ns: dict) -> tuple[str, str | None]:
             frames = [l for l in tb if "<llm>" in l]
             err = "\\n".join(frames[-1:] + tb[-1:])
     return out.getvalue(), err
-`,ve=`"""Scenes: a list of objects on a table. Positions are in the world frame, table top at z=0."""
+`,je=`"""Scenes: a list of objects on a table. Positions are in the world frame, table top at z=0."""
 
 SCENES = {
     "cubes": {
@@ -2135,7 +2424,7 @@ SCENES = {
         "label": "Kitchen",
         "kind": "kitchen",
         "robot_start": (-1.25, 0.0, 0.0),
-        "embodiments": ["mobile_panda", "g1"],
+        "embodiments": ["tidybot", "g1"],
         "objects": [],   # built in kitchen.py
     },
 }
@@ -2145,7 +2434,7 @@ def embodiments_for(scene: str) -> list[str]:
     from .embodiments import EMBODIMENTS
     spec = SCENES[scene]
     return spec.get("embodiments") or [n for n, e in EMBODIMENTS.items() if e.tabletop]
-`,xe=`"""Tiny task parser shared by the scripted policy and the mock LLM."""
+`,qe=`"""Tiny task parser shared by the scripted policy and the mock LLM."""
 
 import re
 
@@ -2180,7 +2469,7 @@ def pick_place_pairs(text: str, objects: list[str]) -> list[tuple[str, str]]:
     for i in range(0, len(names) - 1, 2):
         pairs.append((names[i], names[i + 1]))
     return pairs
-`,je=`"""MuJoCo world: robots at a table with scene objects.
+`,Ne=`"""MuJoCo world: robots at a table with scene objects, or a mobile robot in a kitchen.
 
 Runs in the browser (Pyodide; the host is site/frontend/src/mj/sim_host.js on MuJoCo's WASM build) and locally
 (the host is sim/host.py on the mujoco package). Tight loops (stepping, IK, contacts) live in the host; this
@@ -2205,6 +2494,7 @@ except ImportError:          # local: the host takes Python values
     def to_js(x):
         return x
 
+from . import kitchen
 from .embodiments import EMBODIMENTS, Arm, Embodiment
 from .scenes import SCENES
 
@@ -2240,11 +2530,12 @@ class ArmState:
     joints: list                 # host joint records
     qadr: list[int]
     acts: list[int]
-    grip_act: int
+    grip_acts: list[int]
     site: int
     hand: int
     fingers: set[int]
     base_xy: np.ndarray
+    base_id: int = -1            # body whose position is the arm's base (moves with a mobile base)
     home: list[float] = field(default_factory=list)
     finger_qadr: list[int] = field(default_factory=list)
     finger_frac: float = 0.0     # 0 open, 1 closed
@@ -2271,12 +2562,16 @@ class World:
         self.speed = speed
         spec = SCENES[scene]
         self.kind = spec.get("kind", "tabletop")
-        self.base_pose = [0.0, 0.0, 0.0]
+        self.start = list(spec.get("robot_start", (0.0, 0.0, 0.0)))
+        self._base_cmd = list(self.start)
+        self._gait = 0.0
+        self._legs: dict[str, int] = {}
         self.objects: dict[str, int] = {}        # name -> body id
         self.static: set[str] = set()
         self.kinds: dict[str, str] = {}
         self.dims: dict[str, list[float]] = {}
         self.units: dict[str, dict] = {}
+        self.owner: dict[int, str] = {}         # body id -> object, furniture or unit name
         self.grasp_local: dict[str, list] = {}
         self.arms: dict[str, ArmState] = {}
         self.steps = 0
@@ -2293,9 +2588,29 @@ class World:
         self._frame_every = max(1, round(self.hz / FRAME_HZ))
         for o in self._scene_objects:
             self.objects[o["name"]] = h.id("body", o["name"])
-        self.objects["table"] = h.id("body", "table")
-        self.kinds["table"], self.dims["table"] = "surface", self._table_dims
-        self.static.add("table")
+        if self.kind == "kitchen":
+            for name, kind in self._kitchen["furniture"].items():
+                self.objects[name], self.kinds[name] = h.id("body", name), kind
+                self.static.add(name)
+                lo, hi = (v.to_py() for v in h.bodyAabb(self.objects[name]))
+                self.dims[name] = [round(b - a, 3) for a, b in zip(lo, hi)]
+            for name, u in self._kitchen["units"].items():
+                u.update(body=h.id("body", name), front=h.id("body", f"{name}/front"),
+                         qadr=int(h.joint(f"{name}/joint").qadr), handle=h.id("geom", f"{name}/handle"))
+                self.objects[name], self.kinds[name], self.units[name] = u["body"], "articulated", u
+                self.static.add(name)
+                self.owner[u["front"]] = name
+        else:
+            self.objects["table"] = h.id("body", "table")
+            self.kinds["table"], self.dims["table"] = "surface", self._table_dims
+            self.static.add("table")
+        self.owner.update({b: n for n, b in self.objects.items()})
+        if self.mobile:
+            prefix = self.emb.robots[0].prefix
+            self.base_qadr = [int(h.joint(prefix + n).qadr) for n in self.emb.base_joints]
+            self.base_acts = [h.actuator(prefix + n) for n in self.emb.base_joints]
+            self._legs = {f"{s}_{n}": h.actuator(f"{prefix}{s}_{n}_joint") for s in ("left", "right")
+                          for n in ("hip_pitch", "knee", "ankle_pitch")} if self.emb.gait else {}
         for a in self.emb.arms:
             self.arms[a.name] = self._make_arm(a)
         for arm in self.arms.values():
@@ -2323,6 +2638,37 @@ class World:
                 act.set("kp", str(STIFF_KP))
                 act.set("dampratio", "1")
                 act.set("forcelimited", "false")
+        if self.emb.fixed_base:      # its keyframes would have the free joint's 7 values too many
+            for k in root.findall("keyframe"):
+                root.remove(k)
+            for parent in root.iter("body"):
+                for k, j in reversed(list(enumerate(parent))):
+                    if j.tag == "freejoint" or (j.tag == "joint" and j.get("type") == "free"):
+                        parent.remove(j)
+                        if self.mobile:      # it slides on the floor instead: x, y, yaw, driven like a mobile base
+                            axes = (("slide", "1 0 0"), ("slide", "0 1 0"), ("hinge", "0 0 1"))
+                            for n, (kind, axis) in reversed(list(zip(self.emb.base_joints, axes))):
+                                parent.insert(k, ET.Element("joint", name=n, type=kind, axis=axis, armature="0", frictionloss="0"))
+            if self.mobile:
+                acts = root.find("actuator")
+                if acts is None:
+                    acts = ET.SubElement(root, "actuator")
+                for n, kp, kv in zip(self.emb.base_joints, (1e6, 1e6, 5e4), (5e4, 5e4, 1e3)):
+                    ET.SubElement(acts, "position", name=n, joint=n, kp=str(kp), kv=str(kv))
+        if r.riser:
+            body, dz = r.riser
+            b = next(b for b in root.iter("body") if b.get("name") == body)
+            x, y, z = (float(v) for v in (b.get("pos") or "0 0 0").split())
+            b.set("pos", f"{x} {y} {z + dz}")
+            parent = next(p for p in root.iter("body") if b in list(p))
+            ET.SubElement(parent, "geom", type="box", size=f"0.07 0.07 {dz / 2}", pos=f"{x} {y} {z + dz / 2}",
+                          rgba="0.3 0.3 0.32 1", group="2", mass="0")
+        for a in self.emb.arms:
+            if a.robot == i and a.no_collide:
+                sub = next((b for b in root.iter("body") if b.get("name") == a.no_collide), None)
+                for g in (sub.iter("geom") if sub is not None else []):
+                    g.set("contype", "0")
+                    g.set("conaffinity", "0")
         for b in root.iter("body"):
             b.set("gravcomp", "1")
             for a in self.emb.arms:
@@ -2331,6 +2677,8 @@ class World:
         return ET.tostring(root, encoding="unicode")
 
     def _scene_xml(self) -> str:
+        if self.kind == "kitchen":
+            return self._kitchen_xml()
         e = self.emb
         front = e.table_front
         hx, hy, ht = (TABLE_BACK - front) / 2, TABLE_HALF_Y, TABLE_T / 2
@@ -2361,16 +2709,47 @@ class World:
   <equality>{welds}</equality>
 </mujoco>"""
 
+    def _kitchen_xml(self) -> str:
+        e = self.emb
+        body, self._kitchen = kitchen.build()
+        sx, sy, syaw = self.start
+        attach = "".join(f'<frame pos="{sx} {sy} 0" euler="0 0 {syaw}"><attach model="robot{i}" body="{r.root}" prefix="{r.prefix}"/></frame>'
+                         for i, r in enumerate(e.robots))
+        robots = "".join(f'<model name="robot{i}" file="robot{i}.xml"/>' for i in range(len(e.robots)))
+        self._scene_objects = [dict(o) for o in self._kitchen["objects"]]
+        objects = "".join(self._object_xml(o) for o in self._scene_objects)
+        hands = [(a.name, e.robots[a.robot].prefix + a.hand) for a in e.arms]
+        welds = "".join(f'<weld name="hold/{a}/{o["name"]}" body1="{hb}" body2="{o["name"]}" active="false"/>'
+                        for a, hb in hands for o in self._scene_objects if o["shape"] != "bowl")
+        welds += "".join(f'<connect name="hold/{a}/{u}" body1="{hb}" body2="{u}/front" anchor="0 0 0" active="false"/>'
+                         for a, hb in hands for u in self._kitchen["units"])
+        # the base slides above the floor (its joints carry it); its own contact would drag on the floor
+        exclude = "".join(f'<exclude body1="world" body2="{r.prefix}{r.root}"/>' for r in e.robots)
+        return f"""<mujoco model="kitchen">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <asset>{robots}</asset>
+  <worldbody>
+    <light pos="0 -1 3.5" dir="0.1 0.3 -1" directional="true"/>
+    {body}
+    {attach}
+    {objects}
+  </worldbody>
+  <contact>{exclude}</contact>
+  <equality>{welds}</equality>
+</mujoco>"""
+
     def _object_xml(self, o: dict) -> str:
         x, y, z = o["pos"]
-        x, y = x + self.emb.scene_offset[0], y + self.emb.scene_offset[1]
+        if self.kind == "tabletop":
+            x, y = x + self.emb.scene_offset[0], y + self.emb.scene_offset[1]
         rgba = " ".join(map(str, o.get("rgba", [0.7, 0.7, 0.7, 1])))
         name, mass = o["name"], o.get("mass", 0.1)
         grip = 'friction="1.0 0.005 0.0001" condim="4"'
         if o["shape"] == "box":
             sx, sy, sz = [s / 2 for s in o["size"]]
             self.dims[name], self.kinds[name] = list(o["size"]), o.get("kind", "object")
-            return (f'<body name="{name}" pos="{x} {y} {z + sz}"><freejoint/>'
+            return (f'<body name="{name}" pos="{x} {y} {z + sz}" euler="0 0 {o.get("yaw", 0.0)}"><freejoint/>'
                     f'<geom name="{name}" type="box" size="{sx} {sy} {sz}" rgba="{rgba}" mass="{mass}" {grip}/></body>')
         if o["shape"] == "cylinder":
             r, hgt = o["radius"], o["height"]
@@ -2380,8 +2759,8 @@ class World:
         if o["shape"] == "sphere":
             r = o["radius"]
             self.dims[name], self.kinds[name] = [2 * r] * 3, o.get("kind", "object")
-            return (f'<body name="{name}" pos="{x} {y} {z + r}"><freejoint/>'
-                    f'<geom name="{name}" type="sphere" size="{r}" rgba="{rgba}" mass="{mass}" {grip}/></body>')
+            return (f'<body name="{name}" pos="{x} {y} {z + r}"><freejoint/>'      # rolling friction: it stays put
+                    f'<geom name="{name}" type="sphere" size="{r}" rgba="{rgba}" mass="{mass}" friction="1.0 0.005 0.002" condim="6"/></body>')
         if o["shape"] == "bowl":          # static open container: a thin disk and a ring of walls
             r, hgt, n, t = o["radius"], o["height"], 24, 0.006
             self.dims[name], self.kinds[name] = [2 * r, 2 * r, hgt], "container"
@@ -2398,9 +2777,12 @@ class World:
         joints = [h.joint(prefix + n) for n in a.joints]
         arm = ArmState(
             spec=a, joints=joints, qadr=[int(j.qadr) for j in joints], acts=[h.actuator(prefix + n) for n in a.actuators],
-            grip_act=h.actuator(prefix + a.gripper_actuator), site=h.id("site", f"{prefix}tcp_{a.name}"),
+            grip_acts=[h.actuator(prefix + n) for n in (a.hand_actuators or [a.gripper_actuator])],
+            site=h.id("site", f"{prefix}tcp_{a.name}"),
             hand=h.id("body", prefix + a.hand), fingers={h.id("body", prefix + f) for f in a.fingers},
-            base_xy=np.array(h.body(h.id("body", prefix + self.emb.robots[a.robot].root)).pos.to_py()[:2], dtype=float))
+            base_xy=np.array(h.body(h.id("body", prefix + (a.base_body or self.emb.robots[a.robot].root))).pos.to_py()[:2],
+                             dtype=float),
+            base_id=h.id("body", prefix + (a.base_body or self.emb.robots[a.robot].root)))
         arm.finger_qadr = [int(h.joint(prefix + n).qadr) for n in a.finger_joints]
         arm.home = list(a.home) if a.home else list(h.getQ(J(arm.qadr)).to_py())
         h.setQ(J(arm.qadr), J(arm.home))
@@ -2414,6 +2796,8 @@ class World:
 
     # --- messages to the browser ---------------------------------------------------------------------
     def camera(self) -> dict:
+        if self.kind == "kitchen":
+            return {"pos": [-2.6, -2.4, 2.4], "target": [0.3, 0.0, 0.6], "extent": 3.0}
         return {"pos": [0.9, -0.9, 0.75], "target": [0.0, 0.0, 0.1], "extent": 1.0}
 
     def scene_msg(self) -> dict:
@@ -2453,8 +2837,10 @@ class World:
     def _drive(self, arm: ArmState, q=None) -> None:
         q = list(q) if q is not None else self.joints(arm)
         s = arm.spec
-        grip = s.open_ctrl + (s.closed_ctrl - s.open_ctrl) * arm.finger_frac
-        self.h.setCtrl(J(arm.acts + [arm.grip_act]), J([float(v) for v in q] + [grip]))
+        f = arm.finger_frac
+        grip = ([o + (c - o) * f for o, c in zip(s.hand_open, s.hand_closed)] if s.hand_actuators
+                else [s.open_ctrl + (s.closed_ctrl - s.open_ctrl) * f])
+        self.h.setCtrl(J(arm.acts + arm.grip_acts), J([float(v) for v in q] + [float(v) for v in grip]))
         arm.cmd = q
 
     def hold(self) -> None:
@@ -2468,6 +2854,10 @@ class World:
 
     def down_quat(self, arm: ArmState, yaw: float = 0.0):
         return mulq(quat_from_euler([0, 0, yaw]), quat_from_euler(arm.spec.down_rpy))
+
+    def side_quat(self, arm: ArmState, yaw: float, pitch: float = 0.0):
+        """The tool pointing horizontally along world direction yaw, tilted down by pitch."""
+        return mulq(quat_from_euler([0, 0, yaw]), mulq(quat_from_euler([0, pitch - math.pi / 2, 0]), quat_from_euler(arm.spec.down_rpy)))
 
     def ee_yaw(self, arm: ArmState, closing_yaw: float) -> float:
         """The tool yaw (for down_quat) that makes the fingers close along world direction closing_yaw."""
@@ -2538,17 +2928,21 @@ class World:
         every = 4
         n = max(int(max(dist / speed, ang / 1.5) * self.hz), 60)
         cmd = np.array(self.joints(arm))
+        goal = None
         for i in range(every, n + every, every):
             s = min(i, n) / n
             s = s * s * (3 - 2 * s)
             wp = np.add(start_pos, s * np.subtract(pos, start_pos))
             q, err = self._ik_path(arm, wp, slerp(start_q, quat, s), seed=cmd)
-            if err > 0.02:            # out of reach: stop at the last reachable point
-                self.idle(0.3)
-                return False
+            if err > 0.02:
+                goal, gerr = self._ik(arm, pos, quat, seed=cmd, full=True)
+                if gerr > 0.01:       # out of reach: stop at the last reachable point
+                    self.idle(0.3)
+                    return False
+                break                 # the line leaves this IK branch but the goal is reachable: go there in joint space
             cmd = self._toward(arm, cmd, q, every)
             self._advance(every)
-        goal = np.array(self._ik_path(arm, pos, quat, seed=cmd)[0])
+        goal = np.array(goal if goal is not None else self._ik_path(arm, pos, quat, seed=cmd)[0])
         last = np.array(self.tcp_pose(arm)[0])
         for i in range(int(timeout_s * self.hz / every)):
             here = np.array(self.tcp_pose(arm)[0])
@@ -2614,6 +3008,13 @@ class World:
             d = float(np.linalg.norm(np.clip(tcp, lo, hi) - tcp))
             if d < best_d:
                 best, best_d = name, d
+        for name, u in self.units.items():
+            if self.holding(name):
+                continue
+            lo, hi = (np.array(v.to_py()) for v in self.h.geomAabb(u["handle"]))
+            d = float(np.linalg.norm(np.clip(tcp, lo, hi) - tcp))
+            if d < best_d:
+                best, best_d = name, d
         return best
 
     def grip(self, arm: ArmState, close: bool) -> str | None:
@@ -2626,7 +3027,26 @@ class World:
             self._drive(arm, arm.cmd)
             self.idle(0.4)
             return None
-        target = self.nearest_graspable(arm, 0.035)
+        hand = arm.spec.gripper == "hand"
+        target = self.nearest_graspable(arm, 0.06 if hand else 0.035)
+        if target in self.units:            # a handle: hold it at the tool point; the door turns about the grasp
+            arm.finger_frac = 0.7 if hand else 1 - min(0.02 / arm.spec.max_width, 1.0)
+            self._drive(arm, arm.cmd)
+            self.idle(0.3)
+            weld = f"hold/{arm.spec.name}/{target}"
+            self.h.weld(weld, True, J([float(v) for v in self.tcp_pose(arm)[0]]))
+            arm.attached = (target, weld)
+            return target
+        if hand:      # the fingers curl and the object attaches to the hand
+            arm.finger_frac = 0.7
+            self._drive(arm, arm.cmd)
+            self.idle(0.4)
+            if target is None:
+                return None
+            weld = f"hold/{arm.spec.name}/{target}"
+            self.h.weld(weld, True)
+            arm.attached = (target, weld)
+            return target
         arm.finger_frac = 1.0
         self._drive(arm, arm.cmd)
         self.idle(0.3)
@@ -2663,6 +3083,8 @@ class World:
     def object_info(self, name: str) -> dict:
         if name not in self.objects:
             raise KeyError(f"no object named {name!r}; objects: {list(self.objects)}")
+        if name in self.units:
+            return self._unit_info(name)
         body = self.objects[name]
         lo, hi = (v.to_py() for v in self.h.bodyAabb(body))
         if self.kinds.get(name) in ("surface", "furniture"):
@@ -2680,7 +3102,8 @@ class World:
             "yaw": round(yaw, 3),
             "dimensions": [round(float(x), 3) for x in dims],
             "top_z": round(float(hi[2]), 3),
-            "grasp_point": [round(float(x), 3) for x in pos],
+            # fingers reach only so far down: a tall object is held near its top
+            "grasp_point": [round(float(pos[0]), 3), round(float(pos[1]), 3), round(max(float(pos[2]), float(hi[2]) - 0.035), 3)],
             # world direction across the object's narrow side: pass to top_grasp(yaw)
             "grasp_yaw": round(wrap_half(yaw + (0.0 if dims[0] <= dims[1] else math.pi / 2)), 3),
             "container": self.kinds.get(name) == "container",
@@ -2693,19 +3116,245 @@ class World:
             return list(self.h.geomRgba(int(g)).to_py())
         return [0.7, 0.7, 0.7, 1.0]
 
+    def _unit_aabb(self, name: str):
+        u = self.units[name]
+        (l1, h1), (l2, h2) = ((np.array(v.to_py()) for v in self.h.bodyAabb(b)) for b in (u["body"], u["front"]))
+        return np.minimum(l1, l2), np.maximum(h1, h2)
+
+    def _unit_info(self, name: str) -> dict:
+        u = self.units[name]
+        q = float(self.h.getQ(J([u["qadr"]])).to_py()[0])
+        lo, hi = u["limits"]
+        full = lo if u["sign"] < 0 else hi
+        hlo, hhi = (np.array(v.to_py()) for v in self.h.geomAabb(u["handle"]))
+        blo, bhi = self._unit_aabb(name)
+        r = lambda v: [round(float(x), 3) for x in v]
+        info = {"name": name, "kind": "articulated", "joint": u["type"], "position": r((blo + bhi) / 2),
+                "dimensions": r(bhi - blo), "top_z": round(float(bhi[2]), 3), "container": False, "yaw": 0.0,
+                "handle": r((hlo + hhi) / 2), "handle_size": r(hhi - hlo), "front_normal": [-1.0, 0.0, 0.0],
+                "axis": r(u["axis"]), "joint_position": round(q, 3), "open_limit": round(full, 3),
+                "open_fraction": round(max(0.0, min(1.0, q / full)) if full else 0.0, 2)}
+        if u["type"] == "revolute":
+            info["hinge"] = r(self.h.body(u["front"]).pos.to_py())    # the joint sits at the door body's origin
+        return info
+
+    # --- mobile base ---------------------------------------------------------------------------------
     @property
     def mobile(self) -> bool:
-        return False
+        """The base drives only in the kitchen (the tabletop has no room to drive in)."""
+        return bool(self.emb.base_joints) and self.kind == "kitchen"
+
+    @property
+    def base_pose(self) -> list[float]:
+        if not self.mobile:
+            return [0.0, 0.0, 0.0]
+        q = self.h.getQ(J(self.base_qadr)).to_py()
+        return [self.start[0] + q[0], self.start[1] + q[1], self.start[2] + q[2]]
 
     def arm_base_xy(self, arm: ArmState) -> np.ndarray:
-        return arm.base_xy
+        return np.array(self.h.body(arm.base_id).pos.to_py()[:2], dtype=float)
+
+    def _occupancy(self, radius: float, cell: float = 0.05):
+        """Grid over the room; True where a base of \`radius\` would hit furniture or an open door."""
+        lo, hi = np.array([-2.5, -2.5]), np.array([2.5, 2.5])
+        n = ((hi - lo) / cell).astype(int)
+        grid = np.zeros(n, dtype=bool)
+        bodies = [self.objects[k] for k in self._kitchen["furniture"]] + [u[b] for u in self.units.values() for b in ("body", "front")]
+        bodies += [self.h.id("body", k) for k in self._kitchen["walls"]]
+        doors = {u["front"] for u in self.units.values() if u["type"] == "revolute" and abs(u["axis"][2]) > 0.9}
+        for b in bodies:
+            geoms = [int(g) for g in self.h.geomsOf(b).to_py()]
+            for k, g in enumerate(geoms):
+                blo, bhi = (np.array(v.to_py()) for v in self.h.geomAabb(g))
+                if bhi[2] < 0.05 or blo[2] > self.emb.base_height:
+                    continue
+                if b in doors:     # a swung door: the thin slab from its hinge to its edge, not its box
+                    if k == 0:
+                        p0 = np.array(self.h.body(b).pos.to_py()[:2])
+                        self._mark_segment(grid, lo, cell, p0, blo[:2] + bhi[:2] - p0, radius + 0.02)
+                    continue
+                i0 = np.clip(((blo[:2] - radius - lo) / cell).astype(int), 0, n - 1)
+                i1 = np.clip(((bhi[:2] + radius - lo) / cell).astype(int), 0, n - 1)
+                grid[i0[0]:i1[0] + 1, i0[1]:i1[1] + 1] = True
+        return grid, lo, cell
+
+    @staticmethod
+    def _mark_segment(grid, lo, cell, a, b, r) -> None:
+        n = np.array(grid.shape)
+        i0 = np.clip(((np.minimum(a, b) - r - lo) / cell).astype(int), 0, n - 1)
+        i1 = np.clip(((np.maximum(a, b) + r - lo) / cell).astype(int), 0, n - 1)
+        xs = lo[0] + (np.arange(i0[0], i1[0] + 1) + 0.5) * cell
+        ys = lo[1] + (np.arange(i0[1], i1[1] + 1) + 0.5) * cell
+        px, py = np.meshgrid(xs, ys, indexing="ij")
+        d = b - a
+        t = np.clip(((px - a[0]) * d[0] + (py - a[1]) * d[1]) / max(float(d @ d), 1e-9), 0, 1)
+        near = np.hypot(px - a[0] - t * d[0], py - a[1] - t * d[1]) < r
+        grid[i0[0]:i1[0] + 1, i0[1]:i1[1] + 1] |= near
+
+    def plan_path(self, goal_xy, radius: float):
+        """8-connected BFS on the occupancy grid, then shortcut. None if unreachable."""
+        grid, lo, cell = self._occupancy(radius)
+        n = grid.shape
+        to_i = lambda xy: tuple(np.clip(((np.array(xy) - lo) / cell).astype(int), 0, np.array(n) - 1))
+        here = self.base_pose[:2]
+        start, goal = to_i(here), to_i(goal_xy)
+        if grid[goal]:
+            return None
+        # the robot is where it is: free the cells under it so it can drive out (e.g. after a door opened toward it)
+        r = int(math.ceil((radius + 0.05) / cell))
+        grid[max(0, start[0] - r):start[0] + r + 1, max(0, start[1] - r):start[1] + r + 1] = False
+        prev, frontier = {start: None}, [start]
+        while frontier and goal not in prev:
+            nxt = []
+            for c in frontier:
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        m = (c[0] + dx, c[1] + dy)
+                        if (dx or dy) and 0 <= m[0] < n[0] and 0 <= m[1] < n[1] and not grid[m] and m not in prev:
+                            prev[m] = c
+                            nxt.append(m)
+            frontier = nxt
+        if goal not in prev:
+            return None
+        cells, c = [], goal
+        while c is not None:
+            cells.append(c)
+            c = prev[c]
+        pts = [lo + (np.array(c) + 0.5) * cell for c in reversed(cells)]
+        pts[0], pts[-1] = np.array(here), np.array(goal_xy, dtype=float)
+
+        def free(a, b):
+            return all(not grid[to_i(a + t * (b - a))] for t in np.linspace(0, 1, max(2, int(np.linalg.norm(b - a) / (cell / 2)))))
+        out, i = [pts[0]], 0
+        while i < len(pts) - 1:
+            j = len(pts) - 1
+            while j > i + 1 and not free(pts[i], pts[j]):
+                j -= 1
+            out.append(pts[j])
+            i = j
+        return out
+
+    def _drive_base(self, pose) -> None:
+        self._base_cmd = list(pose)
+        self.h.setCtrl(J(self.base_acts), J([float(p - s) for p, s in zip(pose, self.start)]))
+
+    def move_base(self, x: float, y: float, yaw: float, speed: float = 0.45, turn: float = 1.2) -> tuple[bool, str]:
+        """Drive the base along a collision-free path, then turn to yaw. Arms keep their joint angles."""
+        if not self.mobile:
+            return False, "this robot's base does not move"
+        path = self.plan_path([x, y], self.emb.footprint)
+        if path is None:
+            return False, f"no collision-free path to {[round(x, 2), round(y, 2)]}"
+        every = 4
+        for a, b in zip(path[:-1], path[1:]):
+            d = b - a
+            if np.linalg.norm(d) < 1e-3:
+                continue
+            if np.linalg.norm(d) > 0.6:     # short moves keep the heading (back up, step aside)
+                self._turn_to(math.atan2(d[1], d[0]), turn)
+            n = max(1, int(np.linalg.norm(d) / speed * self.hz / every))
+            for i in range(1, n + 1):
+                p = a + d * i / n
+                self._drive_base([p[0], p[1], self._base_cmd[2]])
+                self._step_gait(float(np.linalg.norm(d)) / n)
+                self._advance(every)
+        self._turn_to(yaw, turn)
+        self._step_gait(0.0, stop=True)
+        self.idle(0.3)
+        got = self.base_pose
+        if np.hypot(got[0] - x, got[1] - y) > 0.05:
+            return False, f"stopped at {[round(v, 2) for v in got[:2]]}"
+        return True, ""
+
+    def _turn_to(self, yaw: float, rate: float) -> None:
+        start = self._base_cmd[2]
+        dy = (yaw - start + math.pi) % (2 * math.pi) - math.pi
+        every = 4
+        n = max(1, int(abs(dy) / rate * self.hz / every))
+        for i in range(1, n + 1):
+            self._drive_base([self._base_cmd[0], self._base_cmd[1], start + dy * i / n])
+            self._step_gait(abs(dy) / n * 0.2)
+            self._advance(every)
+
+    def _step_gait(self, dist: float, stop: bool = False) -> None:
+        """A humanoid swings its legs while the base slides (cosmetic)."""
+        if not self._legs:
+            return
+        self._gait = 0.0 if stop else self._gait + dist / 0.35 * math.pi
+        s = 0.0 if stop else math.sin(self._gait)
+        ids, qs = [], []
+        for side, sign in (("left", 1), ("right", -1)):
+            swing, bend = sign * 0.35 * s, 0.45 * max(0.0, sign * s)
+            for n, q in (("hip_pitch", -swing - bend * 0.5), ("knee", bend), ("ankle_pitch", -bend * 0.5 + swing * 0.3)):
+                if self._legs[f"{side}_{n}"] >= 0:
+                    ids.append(self._legs[f"{side}_{n}"])
+                    qs.append(q)
+        self.h.setCtrl(J(ids), J(qs))
+
+    def _clear_spot(self, name: str, info: dict, near) -> np.ndarray:
+        """A point on surface \`name\`, 15 cm in from its edge nearest \`near\`, at least 12 cm from what stands on it."""
+        c, half = np.array(info["position"][:2]), np.maximum(np.array(info["dimensions"][:2]) / 2 - 0.15, 0.0)
+        p = np.clip(near, c - half, c + half)
+        along = 1 if abs(abs(p[0] - c[0]) - half[0]) < 1e-6 else 0      # slide along the edge we are on
+        boxes = []
+        for other in self.objects:
+            if other == name or self.kinds.get(other) in ("surface", "furniture"):
+                continue
+            o = self.object_info(other)
+            lo = np.array(o["position"][:2]) - np.array(o["dimensions"][:2]) / 2
+            bottom = o["top_z"] - o["dimensions"][2]
+            if abs(bottom - info["top_z"]) < 0.05:
+                boxes.append((lo, lo + np.array(o["dimensions"][:2])))
+        best, room = p, -1.0
+        for step in (0.0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4, 0.5, -0.5):
+            q = p.copy()
+            q[along] = np.clip(p[along] + step, c[along] - half[along], c[along] + half[along])
+            gap = min((np.linalg.norm(np.clip(q, lo, hi) - q) for lo, hi in boxes), default=1.0)
+            if gap >= 0.12:
+                return q
+            if gap > room:       # nothing clear: the roomiest
+                best, room = q, gap
+        return best
+
+    def stand_point(self, name: str, standoff: float | None = None):
+        """Where to park the base to work on \`name\`: in front of it, facing it, in free space."""
+        info = self.object_info(name)
+        target = np.array(info.get("handle", info["position"])[:2], dtype=float)
+        if info["kind"] in ("surface", "furniture"):     # the part of a counter nearest the robot with room to put things
+            target = self._clear_spot(name, info, np.array(self.base_pose[:2]))
+        if info.get("joint") == "revolute" and abs(info["axis"][2]) > 0.9:
+            # stand beside a swinging door, away from its hinge, so the door clears the base
+            side = target - np.array(info["hinge"][:2])
+            side -= np.dot(side, info["front_normal"][:2]) * np.array(info["front_normal"][:2])
+            u = self.units.get(name, {})
+            low = u and float(self.h.bodyAabb(u["front"]).to_py()[0][2]) < self.emb.base_height
+            # a narrow door swinging as low as the base: park clear of its sweep (its handle stays in reach)
+            aside = 0.05 + self.emb.footprint if low and (u.get("width") or 1.0) <= 0.45 else 0.15
+            target = target + side / (np.linalg.norm(side) + 1e-9) * aside
+        standoff = standoff or self.emb.standoff
+        if info.get("joint") == "revolute" and abs(info["axis"][2]) < 0.1:
+            standoff += 0.15    # a door that folds down comes toward the robot
+        grid, lo, cell = self._occupancy(self.emb.footprint)
+        n = np.array(grid.shape)
+        options = [np.array(info["front_normal"][:2])] if "front_normal" in info else []
+        options += [np.array([math.cos(a), math.sin(a)]) for a in np.linspace(-math.pi, math.pi, 16, endpoint=False)]
+        here, best = np.array(self.base_pose[:2]), None
+        for k, d in enumerate(options):
+            for extra in (0.0, 0.05, 0.1, 0.2, 0.3):
+                pt = target + d * (standoff + extra)
+                if not grid[tuple(np.clip(((pt - lo) / cell).astype(int), 0, n - 1))]:
+                    cost = np.linalg.norm(pt - here) + extra * 10 - (1.0 if k == 0 and "front_normal" in info else 0)
+                    if best is None or cost < best[0]:
+                        best = (cost, pt, math.atan2(-d[1], -d[0]))
+                    break
+        return None if best is None else (float(best[1][0]), float(best[1][1]), float(best[2]))
 
     def relations(self) -> set[str]:
         """on(A, B) / inside(A, B) from contacts whose normal is mostly vertical; holding(arm, A)."""
         h = self.h
         rels = {f"holding({k}, {a.attached[0]})" for k, a in self.arms.items() if a.attached}
         held = {a.attached[0] for a in self.arms.values() if a.attached}
-        names = {b: n for n, b in self.objects.items()}
+        names = self.owner
         for g1, g2, nx, ny, nz, dist in h.contacts().to_py():
             b1, b2 = h.bodyOfGeom(int(g1)), h.bodyOfGeom(int(g2))
             for top, bottom, up in ((b1, b2, -nz), (b2, b1, nz)):     # the normal points from geom1 to geom2
@@ -2715,7 +3364,8 @@ class World:
                 support = names.get(bottom) or (h.name("geom", int(g2 if top == b1 else g1)) if bottom == 0 else None)
                 if not support or support == name:
                     continue
-                deep = self.kinds.get(support) == "container" and self.dims[support][2] >= 0.035
+                deep = self.kinds.get(support) == "articulated" or (
+                    self.kinds.get(support) == "container" and self.dims[support][2] >= 0.035)
                 rels.add(f"{'inside' if deep else 'on'}({name}, {support})")
         return rels
 
@@ -2784,7 +3434,7 @@ def slerp(q0, q1, t):
         return list(q / np.linalg.norm(q))
     th = math.acos(d)
     return list((math.sin((1 - t) * th) * q0 + math.sin(t * th) * q1) / math.sin(th))
-`,qe=`"""agentic-policies pusht | arm: the paper's Push-T example and the site's MuJoCo showcase, on this machine."""
+`,Te=`"""agentic-policies pusht | arm: the paper's Push-T example and the site's MuJoCo showcase, on this machine."""
 
 from __future__ import annotations
 
@@ -2805,12 +3455,12 @@ def main(argv=None) -> None:
     t.add_argument("--budget", type=int, default=25, help="model decisions per episode")
     t.add_argument("--gif", help="save the episode as a GIF")
 
-    a = sub.add_parser("arm", help="the site's showcase: an agentic policy on robot arms in MuJoCo")
+    a = sub.add_parser("arm", help="the site's showcase: an agentic policy on robots in MuJoCo")
     a.add_argument("tasks", nargs="*", default=["put the red cube on the green cube"],
                    help="one or more tasks, run in one session (skills saved in one are tools in the next)")
     a.add_argument("--model", default="mock", help=MODELS)
-    a.add_argument("--robot", default="panda", help="panda, piper, yam or aloha")
-    a.add_argument("--scene", default="cubes", help="cubes or sort")
+    a.add_argument("--robot", default="panda", help="panda, piper, yam, aloha or g1; in the kitchen tidybot or g1")
+    a.add_argument("--scene", default="cubes", help="cubes, sort or kitchen")
     a.add_argument("--skills", action="store_true", help="let the model save skills")
     a.add_argument("--viewer", action="store_true", help="watch in MuJoCo's viewer")
     a.add_argument("--interactive", action="store_true", help="type corrections and answers")
@@ -2828,7 +3478,7 @@ def main(argv=None) -> None:
 
 if __name__ == "__main__":
     main()
-`,Ne=`"""Models: the decision maker pi of an agentic policy. Every model answers chat(messages, tools) with text;
+`,Ee=`"""Models: the decision maker pi of an agentic policy. Every model answers chat(messages, tools) with text;
 tool calls come back inside it as <tool_call>{"name": ..., "arguments": ...}</tool_call>, the format the
 paper's runtime reads, whatever the model's own API returns.
 
@@ -3054,7 +3704,7 @@ class AgenticPolicy:
                 break
         self.log("Ended by the model." if ep.ended else "The budget ran out.")
         return ep
-`,Ee=`"""The paper's running example: Push-T (gym-pusht) with the harness of Steps 1-6 and the challenge variants.
+`,Se=`"""The paper's running example: Push-T (gym-pusht) with the harness of Steps 1-6 and the challenge variants.
 
     from agentic_policies import make_model
     from agentic_policies.pusht import PushT
@@ -3368,7 +4018,7 @@ class PushT:
                     {"role": "user", "content": f"{record}\\n{facts}"}]
         sampling = PAPER_SAMPLING if getattr(model, "name", "").startswith("hf:") else {}
         return model.chat(messages, tools=[], **sampling)
-`,Te=`"""Tools: Python functions whose signature and docstring are the description the model reads."""
+`,Oe=`"""Tools: Python functions whose signature and docstring are the description the model reads."""
 
 from __future__ import annotations
 
@@ -3401,5 +4051,5 @@ def tool_schema(fn) -> dict:
     if required:
         parameters["required"] = required
     return {"type": "function", "function": {"name": fn.__name__, "description": description, "parameters": parameters}}
-`;const Me=["plane","hfield","sphere","capsule","ellipsoid","cylinder","box","mesh"];function Se(e){const o=new e.MjVFS;let n=null,r=null,a=null,d=null,f=null;const p=t=>e.mjtObj[`mjOBJ_${t.toUpperCase()}`].value;function _(){for(const t of[d,f,a,r,n])t==null||t.delete();n=r=a=d=f=null}const u={addFile(t,s){try{o.deleteFile(t)}catch{}o.addBuffer(t,s)},compile(t){return _(),n=e.MjModel.from_xml_path(t,o),r=new e.MjData(n),a=new e.MjData(n),d=new e.DoubleBuffer(3*n.nv),f=new e.DoubleBuffer(3*n.nv),e.mj_forward(n,r),{nq:n.nq,nv:n.nv,nu:n.nu,ngeom:n.ngeom,neq:n.neq,timestep:n.opt.timestep}},id:(t,s)=>e.mj_name2id(n,p(t),s),name:(t,s)=>e.mj_id2name(n,p(t),s),get time(){return r.time},joint(t){const s=u.id("joint",t);if(s<0)throw new Error(`no joint ${t}`);return{id:s,qadr:n.jnt_qposadr[s],dadr:n.jnt_dofadr[s],range:[n.jnt_range[2*s],n.jnt_range[2*s+1]],limited:n.jnt_limited?!!n.jnt_limited[s]:n.jnt_range[2*s]<n.jnt_range[2*s+1]}},actuator(t){return u.id("actuator",t)},getQ:t=>t.map(s=>r.qpos[s]),setQ(t,s){t.forEach((i,l)=>{r.qpos[i]=s[l]}),e.mj_forward(n,r)},setCtrl(t,s){t.forEach((i,l)=>{r.ctrl[i]=s[l]})},getCtrl:t=>t.map(s=>r.ctrl[s]),resetKey(t){e.mj_resetDataKeyframe(n,r,t),e.mj_forward(n,r)},step(t=1){for(let s=0;s<t;s++)e.mj_step(n,r);return r.time},site(t){return{pos:Array.from(r.site_xpos.subarray(3*t,3*t+3)),quat:C(r.site_xmat,9*t)}},body(t){const s=r.xquat;return{pos:Array.from(r.xpos.subarray(3*t,3*t+3)),quat:[s[4*t+1],s[4*t+2],s[4*t+3],s[4*t]]}},setBody(t,s,i){const l=n.body_jntadr[t],m=n.jnt_qposadr[l],b=n.jnt_dofadr[l];[r.qpos[m],r.qpos[m+1],r.qpos[m+2]]=s,i&&([r.qpos[m+3],r.qpos[m+4],r.qpos[m+5],r.qpos[m+6]]=[i[3],i[0],i[1],i[2]]);for(let h=0;h<6;h++)r.qvel[b+h]=0;e.mj_forward(n,r)},bodyAabb(t,s=-1){const i=[1/0,1/0,1/0],l=[-1/0,-1/0,-1/0];for(let m=0;m<n.ngeom;m++)n.geom_bodyid[m]!==t||s>=0&&n.geom_group[m]!==s||j(m,i,l);return[i,l]},geomAabb(t){const s=[1/0,1/0,1/0],i=[-1/0,-1/0,-1/0];return j(t,s,i),[s,i]},geomsOf:t=>N(n.ngeom).filter(s=>n.geom_bodyid[s]===t),geomRgba:t=>k(t),bodyOfGeom:t=>n.geom_bodyid[t],rootOf:t=>n.body_rootid[t],ik(t,s,i,l,m,b=80){const h=n.nv;s.length,a.qpos.set(r.qpos),s.forEach((q,T)=>{m&&(a.qpos[q.qadr]=m[T])});const c=l?H(l):null;let v=1/0,x=null;for(let q=0;q<=b;q++){e.mj_kinematics(n,a),e.mj_comPos(n,a);const T=a.site_xpos.subarray(3*t,3*t+3),F=[i[0]-T[0],i[1]-T[1],i[2]-T[2]],W=C(a.site_xmat,9*t),J=c?Le(c,W):null,Y=S(F)+(c?.02*2*Math.acos(Math.min(1,Math.abs(Oe(c,W)))):0);if(Y<v&&(v=Y,x=s.map(g=>a.qpos[g.qadr])),q===b||S(F)<1e-4&&(!J||S(J)<.001))break;e.mj_jacSite(n,a,d,f,t);const Ue=d.GetView(),Ge=f.GetView(),We=c?6:3,V=[],X=[...F,...J||[]];for(let g=0;g<We;g++){const B=g<3?Ue:Ge,M=g%3;V.push(s.map(Ve=>B[M*h+Ve.dadr]*(g<3?1:.5))),g>=3&&(X[g]*=.5)}const $=Ce(V,X,.03),Ye=Math.min(1,.25/Math.max(...$.map(Math.abs),1e-9));s.forEach((g,B)=>{let M=a.qpos[g.qadr]+$[B]*Ye;g.limited&&(M=Math.min(Math.max(M,g.range[0]),g.range[1])),a.qpos[g.qadr]=M})}return{q:x,err:v}},contacts(){const t=[],s=r.contact;for(let i=0;i<r.ncon;i++){const l=s.get(i),m=l.frame;t.push([l.geom1,l.geom2,m[0],m[1],m[2],l.dist]),l.delete()}return s.delete(),t},weld(t,s){const i=u.id("equality",t);if(i<0)throw new Error(`no equality ${t}`);if(s){const l=u.body(n.eq_obj1id[i]),m=u.body(n.eq_obj2id[i]),b=L(l.quat),h=Pe(b,[m.pos[0]-l.pos[0],m.pos[1]-l.pos[1],m.pos[2]-l.pos[2]]),c=O(b,m.quat);n.eq_data.set([0,0,0,...h,c[3],c[0],c[1],c[2],1],i*(n.eq_data.length/n.neq))}r.eq_active[i]=s?1:0},save(){return{time:r.time,qpos:Array.from(r.qpos),qvel:Array.from(r.qvel),ctrl:Array.from(r.ctrl),act:Array.from(r.act),eq:Array.from(r.eq_active),eqd:Array.from(n.eq_data)}},load(t){r.time=t.time,r.qpos.set(t.qpos),r.qvel.set(t.qvel),r.ctrl.set(t.ctrl),r.act.set(t.act),r.eq_active.set(t.eq),n.eq_data.set(t.eqd),e.mj_forward(n,r)},sceneGeoms(t=2){const s=[];for(let i=0;i<n.ngeom;i++){if(n.geom_group[i]>t)continue;const l=k(i);if(l[3]===0)continue;const m=Me[n.geom_type[i]],b={id:i,geom:m,rgba:l,size:Array.from(n.geom_size.subarray(3*i,3*i+3)),body:u.name("body",n.geom_bodyid[i])||"world"};if(m==="mesh"){const h=n.geom_dataid[i],c=n.mesh_vertadr[h],v=n.mesh_vertnum[h],x=n.mesh_faceadr[h],q=n.mesh_facenum[h];b.vert=new Float32Array(n.mesh_vert.subarray(3*c,3*(c+v))),b.face=new Uint32Array(n.mesh_face.subarray(3*x,3*(x+q)))}s.push(b)}return s},poses(t){const s=new Float32Array(7*t.length);return t.forEach((i,l)=>{s.set(r.geom_xpos.subarray(3*i,3*i+3),7*l),s.set(C(r.geom_xmat,9*i),7*l+3)}),s}};function k(t){const s=Array.from(n.geom_rgba.subarray(4*t,4*t+4)),i=n.geom_matid[t],l=s[0]===.5&&s[1]===.5&&s[2]===.5&&s[3]===1;return i>=0&&l?Array.from(n.mat_rgba.subarray(4*i,4*i+4)):s}function j(t,s,i){const l=n.geom_aabb.subarray(6*t,6*t+3),m=n.geom_aabb.subarray(6*t+3,6*t+6),b=r.geom_xpos.subarray(3*t,3*t+3),h=r.geom_xmat.subarray(9*t,9*t+9);for(let c=0;c<3;c++){const v=b[c]+h[3*c]*l[0]+h[3*c+1]*l[1]+h[3*c+2]*l[2],x=Math.abs(h[3*c])*m[0]+Math.abs(h[3*c+1])*m[1]+Math.abs(h[3*c+2])*m[2];s[c]=Math.min(s[c],v-x),i[c]=Math.max(i[c],v+x)}}return u}const N=e=>Array.from({length:e},(o,n)=>n),S=e=>Math.hypot(...e),Oe=(e,o)=>e[0]*o[0]+e[1]*o[1]+e[2]*o[2]+e[3]*o[3],H=e=>{const o=S(e);return e.map(n=>n/o)},L=e=>[-e[0],-e[1],-e[2],e[3]];function O(e,o){return[e[3]*o[0]+e[0]*o[3]+e[1]*o[2]-e[2]*o[1],e[3]*o[1]-e[0]*o[2]+e[1]*o[3]+e[2]*o[0],e[3]*o[2]+e[0]*o[1]-e[1]*o[0]+e[2]*o[3],e[3]*o[3]-e[0]*o[0]-e[1]*o[1]-e[2]*o[2]]}const Pe=(e,o)=>O(O(e,[...o,0]),L(e)).slice(0,3);function Le(e,o){let n=O(e,L(o));n[3]<0&&(n=n.map(d=>-d));const r=Math.hypot(n[0],n[1],n[2]);if(r<1e-9)return[0,0,0];const a=2*Math.atan2(r,n[3]);return[n[0]/r*a,n[1]/r*a,n[2]/r*a]}function C(e,o=0){const[n,r,a,d,f,p,_,u,k]=[e[o],e[o+1],e[o+2],e[o+3],e[o+4],e[o+5],e[o+6],e[o+7],e[o+8]],j=n+f+k;let t;if(j>0){const s=Math.sqrt(j+1)*2;t=[(u-p)/s,(a-_)/s,(d-r)/s,s/4]}else if(n>f&&n>k){const s=Math.sqrt(1+n-f-k)*2;t=[s/4,(r+d)/s,(a+_)/s,(u-p)/s]}else if(f>k){const s=Math.sqrt(1+f-n-k)*2;t=[(r+d)/s,s/4,(p+u)/s,(a-_)/s]}else{const s=Math.sqrt(1+k-n-f)*2;t=[(a+_)/s,(p+u)/s,s/4,(d-r)/s]}return H(t)}function Ce(e,o,n){const r=e.length,a=e[0].length,d=N(r).map(p=>N(r).map(_=>e[p].reduce((u,k,j)=>u+k*e[_][j],0)+(p===_?n*n:0))),f=Re(d,o.slice());return N(a).map(p=>N(r).reduce((_,u)=>_+e[u][p]*f[u],0))}function Re(e,o){const n=o.length;for(let a=0;a<n;a++){let d=a;for(let f=a+1;f<n;f++)Math.abs(e[f][a])>Math.abs(e[d][a])&&(d=f);[e[a],e[d]]=[e[d],e[a]],[o[a],o[d]]=[o[d],o[a]];for(let f=a+1;f<n;f++){const p=e[f][a]/e[a][a];for(let _=a;_<n;_++)e[f][_]-=p*e[a][_];o[f]-=p*o[a]}}const r=new Array(n).fill(0);for(let a=n-1;a>=0;a--)r[a]=(o[a]-e[a].slice(a+1).reduce((d,f,p)=>d+f*r[a+1+p],0))/e[a][a];return r}const K="/agentic-tutorial/",Ie="https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/mujoco.js",ze="https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs",De=Object.assign({"../code/agentic_policies/__init__.py":Q,"../code/agentic_policies/arm/__init__.py":Z,"../code/agentic_policies/arm/assets/mujoco/agilex_piper/README.md":ee,"../code/agentic_policies/arm/assets/mujoco/aloha/README.md":ne,"../code/agentic_policies/arm/assets/mujoco/franka_emika_panda/README.md":te,"../code/agentic_policies/arm/assets/mujoco/i2rt_yam/README.md":oe,"../code/agentic_policies/arm/assets/mujoco/stanford_tidybot/README.md":se,"../code/agentic_policies/arm/assets/mujoco/unitree_g1/README.md":re,"../code/agentic_policies/arm/errors.py":ae,"../code/agentic_policies/arm/human.py":ie,"../code/agentic_policies/arm/llm/__init__.py":le,"../code/agentic_policies/arm/llm/client.py":me,"../code/agentic_policies/arm/policies/__init__.py":de,"../code/agentic_policies/arm/policies/agentic.py":fe,"../code/agentic_policies/arm/policies/base.py":ce,"../code/agentic_policies/arm/policies/scripted.py":pe,"../code/agentic_policies/arm/run.py":he,"../code/agentic_policies/arm/session.py":ue,"../code/agentic_policies/arm/sim/__init__.py":_e,"../code/agentic_policies/arm/sim/embodiments.py":ge,"../code/agentic_policies/arm/sim/host.py":be,"../code/agentic_policies/arm/sim/robot_api.py":ye,"../code/agentic_policies/arm/sim/robot_doc.py":we,"../code/agentic_policies/arm/sim/sandbox.py":ke,"../code/agentic_policies/arm/sim/scenes.py":ve,"../code/agentic_policies/arm/sim/tasks.py":xe,"../code/agentic_policies/arm/sim/world.py":je,"../code/agentic_policies/cli.py":qe,"../code/agentic_policies/models.py":Ne,"../code/agentic_policies/policy.py":Ae,"../code/agentic_policies/pusht.py":Ee,"../code/agentic_policies/tools.py":Te});let w=null,U=Promise.resolve(),A=null,y=null,Fe=0;const R=new Map,I=e=>postMessage({type:"status",state:"thinking",detail:e});self.llm=e=>new Promise((o,n)=>{const r=++Fe;R.set(r,{resolve:o,reject:n}),postMessage({type:"llm",id:r,body:e})}),self.checkFlags=()=>y?(Atomics.load(y,0)?1:0)|(Atomics.exchange(y,1,0)?2:0):0;let E=0,z=0;function Je(e){const o=performance.now();if(!E){E=o,z=e;return}const n=E+(e-z)*1e3-o;if(n>0)if(y)Atomics.wait(y,2,0,n);else{const r=o+n;for(;performance.now()<r;);}else n<-500&&(E=o,z=e)}function Be(e){const o=e.toJs({dict_converter:Object.fromEntries,create_pyproxies:!1});e.destroy(),o.type==="frame"?(Je(o.t),postMessage(o,[o.poses.buffer])):(o.type==="scene"&&(E=0),postMessage(o))}const D=new Set;let P=null;async function He(e,o){if(D.has(o))return;const n=await(await fetch(`${K}mujoco/${o}/SOURCE.json`)).json();await Promise.all(n.files.map(async r=>{const a=await fetch(`${K}mujoco/${o}/${r}`);r.endsWith(".xml")?(w.FS.mkdirTree(`/mujoco/${o}`),w.FS.writeFile(`/mujoco/${o}/${r}`,await a.text())):/\.(stl|obj|msh|png)$/.test(r)&&e.addFile(`robots/${o}/${r}`,new Uint8Array(await a.arrayBuffer()))})),D.add(o)}async function G(e){const o=P.embodiments.find(n=>n.name===e)||P.embodiments[0];o.robots.some(n=>!D.has(n))&&I(`loading the ${o.label}…`);for(const n of o.robots)await He(self.simHost,n)}async function Ke(e){e.flags&&(y=new Int32Array(e.flags)),I("loading the simulator…");const[{default:o},{loadPyodide:n}]=await Promise.all([import(Ie),import(ze)]),[r,a]=await Promise.all([o(),n()]);w=a,self.simHost=Se(r),I("loading Python…"),await w.loadPackage(["numpy"]);for(const[d,f]of Object.entries(De)){const p="/home/pyodide/"+d.slice(d.lastIndexOf("agentic_policies/"));w.FS.mkdirTree(p.slice(0,p.lastIndexOf("/"))),w.FS.writeFile(p,f)}w.setStdout({batched:d=>console.log(d)}),w.setStderr({batched:d=>console.warn(d)}),self.emitToPage=Be,await w.runPythonAsync(`import sys; sys.path.insert(0, '/home/pyodide')
-from agentic_policies.arm.session import Session`),A=w.globals.get("Session")(self.emitToPage),P=A.config().toJs({dict_converter:Object.fromEntries}),await G(e.embodiment||"panda"),postMessage({type:"config",config:P}),A.build(e.embodiment||"panda",e.scene||"cubes")}onmessage=({data:e})=>{if(e.type==="init"){Ke(e).catch(o=>postMessage({type:"status",state:"error",detail:`could not start: ${o.message||o}`}));return}if(e.type==="llm_reply"){const o=R.get(e.id);R.delete(e.id),e.error?o==null||o.reject(new Error(e.error)):o==null||o.resolve(e.text);return}A&&(y&&e.type==="stop"&&Atomics.store(y,0,1),y&&e.type==="interrupt"&&Atomics.store(y,1,1),y&&e.type==="start"&&Atomics.store(y,0,0),U=U.then(async()=>{e.type==="reset"&&await G(e.embodiment),A.receive(w.toPy(e))}).catch(o=>postMessage({type:"status",state:"error",detail:String(o.message||o)})))}})();
+`;const Me=["plane","hfield","sphere","capsule","ellipsoid","cylinder","box","mesh"];function Pe(e){const o=new e.MjVFS;let n=null,a=null,r=null,m=null,f=null;const c=t=>e.mjtObj[`mjOBJ_${t.toUpperCase()}`].value;function b(){for(const t of[m,f,r,a,n])t==null||t.delete();n=a=r=m=f=null}const u={addFile(t,s){try{o.deleteFile(t)}catch{}o.addBuffer(t,s)},compile(t){return b(),n=e.MjModel.from_xml_path(t,o),a=new e.MjData(n),r=new e.MjData(n),m=new e.DoubleBuffer(3*n.nv),f=new e.DoubleBuffer(3*n.nv),e.mj_forward(n,a),{nq:n.nq,nv:n.nv,nu:n.nu,ngeom:n.ngeom,neq:n.neq,timestep:n.opt.timestep}},id:(t,s)=>e.mj_name2id(n,c(t),s),name:(t,s)=>e.mj_id2name(n,c(t),s),get time(){return a.time},joint(t){const s=u.id("joint",t);if(s<0)throw new Error(`no joint ${t}`);return{id:s,qadr:n.jnt_qposadr[s],dadr:n.jnt_dofadr[s],range:[n.jnt_range[2*s],n.jnt_range[2*s+1]],limited:n.jnt_limited?!!n.jnt_limited[s]:n.jnt_range[2*s]<n.jnt_range[2*s+1]}},actuator(t){return u.id("actuator",t)},getQ:t=>t.map(s=>a.qpos[s]),setQ(t,s){t.forEach((i,l)=>{a.qpos[i]=s[l]}),e.mj_forward(n,a)},setCtrl(t,s){t.forEach((i,l)=>{a.ctrl[i]=s[l]})},getCtrl:t=>t.map(s=>a.ctrl[s]),resetKey(t){e.mj_resetDataKeyframe(n,a,t),e.mj_forward(n,a)},step(t=1){for(let s=0;s<t;s++)e.mj_step(n,a);return a.time},site(t){return{pos:Array.from(a.site_xpos.subarray(3*t,3*t+3)),quat:R(a.site_xmat,9*t)}},body(t){const s=a.xquat;return{pos:Array.from(a.xpos.subarray(3*t,3*t+3)),quat:[s[4*t+1],s[4*t+2],s[4*t+3],s[4*t]]}},setBody(t,s,i){const l=n.body_jntadr[t],d=n.jnt_qposadr[l],g=n.jnt_dofadr[l];[a.qpos[d],a.qpos[d+1],a.qpos[d+2]]=s,i&&([a.qpos[d+3],a.qpos[d+4],a.qpos[d+5],a.qpos[d+6]]=[i[3],i[0],i[1],i[2]]);for(let h=0;h<6;h++)a.qvel[g+h]=0;e.mj_forward(n,a)},bodyAabb(t,s=-1){const i=[1/0,1/0,1/0],l=[-1/0,-1/0,-1/0];for(let d=0;d<n.ngeom;d++)n.geom_bodyid[d]!==t||s>=0&&n.geom_group[d]!==s||j(d,i,l);return[i,l]},geomAabb(t){const s=[1/0,1/0,1/0],i=[-1/0,-1/0,-1/0];return j(t,s,i),[s,i]},geomsOf:t=>N(n.ngeom).filter(s=>n.geom_bodyid[s]===t),geomRgba:t=>x(t),bodyOfGeom:t=>n.geom_bodyid[t],rootOf:t=>n.body_rootid[t],ik(t,s,i,l,d,g=80){const h=n.nv;s.length,r.qpos.set(a.qpos),s.forEach((q,A)=>{d&&(r.qpos[q.qadr]=d[A])});const p=l?B(l):null;let w=1/0,_=null;for(let q=0;q<=g;q++){e.mj_kinematics(n,r),e.mj_comPos(n,r);const A=r.site_xpos.subarray(3*t,3*t+3),D=[i[0]-A[0],i[1]-A[1],i[2]-A[2]],Y=R(r.site_xmat,9*t),H=p?Re(p,Y):null,X=O(D)+(p?.02*2*Math.acos(Math.min(1,Math.abs(ze(p,Y)))):0);if(X<w&&(w=X,_=s.map(y=>r.qpos[y.qadr])),q===g||O(D)<1e-4&&(!H||O(H)<.001))break;e.mj_jacSite(n,r,m,f,t);const Ue=m.GetView(),We=f.GetView(),Ye=p?6:3,V=[],Q=[...D,...H||[]];for(let y=0;y<Ye;y++){const J=y<3?Ue:We,S=y%3;V.push(s.map(Ve=>J[S*h+Ve.dadr]*(y<3?1:.5))),y>=3&&(Q[y]*=.5)}const $=Ce(V,Q,.03),Xe=Math.min(1,.25/Math.max(...$.map(Math.abs),1e-9));s.forEach((y,J)=>{let S=r.qpos[y.qadr]+$[J]*Xe;y.limited&&(S=Math.min(Math.max(S,y.range[0]),y.range[1])),r.qpos[y.qadr]=S})}return{q:_,err:w}},contacts(){const t=[],s=a.contact;for(let i=0;i<a.ncon;i++){const l=s.get(i),d=l.frame;t.push([l.geom1,l.geom2,d[0],d[1],d[2],l.dist]),l.delete()}return s.delete(),t},weld(t,s,i){const l=u.id("equality",t);if(l<0)throw new Error(`no equality ${t}`);if(s){const d=u.body(n.eq_obj1id[l]),g=u.body(n.eq_obj2id[l]),h=l*(n.eq_data.length/n.neq);if(n.eq_type[l]===0){const p=i?Array.from(i):g.pos,w=_=>K(M(_.quat),[p[0]-_.pos[0],p[1]-_.pos[1],p[2]-_.pos[2]]);n.eq_data.set([...w(d),...w(g)],h)}else{const p=M(d.quat),w=K(p,[g.pos[0]-d.pos[0],g.pos[1]-d.pos[1],g.pos[2]-d.pos[2]]),_=P(p,g.quat);n.eq_data.set([0,0,0,...w,_[3],_[0],_[1],_[2],1],h)}}a.eq_active[l]=s?1:0},save(){return{time:a.time,qpos:Array.from(a.qpos),qvel:Array.from(a.qvel),ctrl:Array.from(a.ctrl),act:Array.from(a.act),eq:Array.from(a.eq_active),eqd:Array.from(n.eq_data)}},load(t){a.time=t.time,a.qpos.set(t.qpos),a.qvel.set(t.qvel),a.ctrl.set(t.ctrl),a.act.set(t.act),a.eq_active.set(t.eq),n.eq_data.set(t.eqd),e.mj_forward(n,a)},sceneGeoms(t=2){const s=[];for(let i=0;i<n.ngeom;i++){if(n.geom_group[i]>t)continue;const l=x(i);if(l[3]===0)continue;const d=Me[n.geom_type[i]],g={id:i,geom:d,rgba:l,size:Array.from(n.geom_size.subarray(3*i,3*i+3)),body:u.name("body",n.geom_bodyid[i])||"world"};if(d==="mesh"){const h=n.geom_dataid[i],p=n.mesh_vertadr[h],w=n.mesh_vertnum[h],_=n.mesh_faceadr[h],q=n.mesh_facenum[h];g.vert=new Float32Array(n.mesh_vert.subarray(3*p,3*(p+w))),g.face=new Uint32Array(n.mesh_face.subarray(3*_,3*(_+q)))}s.push(g)}return s},poses(t){const s=new Float32Array(7*t.length);return t.forEach((i,l)=>{s.set(a.geom_xpos.subarray(3*i,3*i+3),7*l),s.set(R(a.geom_xmat,9*i),7*l+3)}),s}};function x(t){const s=Array.from(n.geom_rgba.subarray(4*t,4*t+4)),i=n.geom_matid[t],l=s[0]===.5&&s[1]===.5&&s[2]===.5&&s[3]===1;return i>=0&&l?Array.from(n.mat_rgba.subarray(4*i,4*i+4)):s}function j(t,s,i){const l=n.geom_aabb.subarray(6*t,6*t+3),d=n.geom_aabb.subarray(6*t+3,6*t+6),g=a.geom_xpos.subarray(3*t,3*t+3),h=a.geom_xmat.subarray(9*t,9*t+9);for(let p=0;p<3;p++){const w=g[p]+h[3*p]*l[0]+h[3*p+1]*l[1]+h[3*p+2]*l[2],_=Math.abs(h[3*p])*d[0]+Math.abs(h[3*p+1])*d[1]+Math.abs(h[3*p+2])*d[2];s[p]=Math.min(s[p],w-_),i[p]=Math.max(i[p],w+_)}}return u}const N=e=>Array.from({length:e},(o,n)=>n),O=e=>Math.hypot(...e),ze=(e,o)=>e[0]*o[0]+e[1]*o[1]+e[2]*o[2]+e[3]*o[3],B=e=>{const o=O(e);return e.map(n=>n/o)},M=e=>[-e[0],-e[1],-e[2],e[3]];function P(e,o){return[e[3]*o[0]+e[0]*o[3]+e[1]*o[2]-e[2]*o[1],e[3]*o[1]-e[0]*o[2]+e[1]*o[3]+e[2]*o[0],e[3]*o[2]+e[0]*o[1]-e[1]*o[0]+e[2]*o[3],e[3]*o[3]-e[0]*o[0]-e[1]*o[1]-e[2]*o[2]]}const K=(e,o)=>P(P(e,[...o,0]),M(e)).slice(0,3);function Re(e,o){let n=P(e,M(o));n[3]<0&&(n=n.map(m=>-m));const a=Math.hypot(n[0],n[1],n[2]);if(a<1e-9)return[0,0,0];const r=2*Math.atan2(a,n[3]);return[n[0]/a*r,n[1]/a*r,n[2]/a*r]}function R(e,o=0){const[n,a,r,m,f,c,b,u,x]=[e[o],e[o+1],e[o+2],e[o+3],e[o+4],e[o+5],e[o+6],e[o+7],e[o+8]],j=n+f+x;let t;if(j>0){const s=Math.sqrt(j+1)*2;t=[(u-c)/s,(r-b)/s,(m-a)/s,s/4]}else if(n>f&&n>x){const s=Math.sqrt(1+n-f-x)*2;t=[s/4,(a+m)/s,(r+b)/s,(u-c)/s]}else if(f>x){const s=Math.sqrt(1+f-n-x)*2;t=[(a+m)/s,s/4,(c+u)/s,(r-b)/s]}else{const s=Math.sqrt(1+x-n-f)*2;t=[(r+b)/s,(c+u)/s,s/4,(m-a)/s]}return B(t)}function Ce(e,o,n){const a=e.length,r=e[0].length,m=N(a).map(c=>N(a).map(b=>e[c].reduce((u,x,j)=>u+x*e[b][j],0)+(c===b?n*n:0))),f=Le(m,o.slice());return N(r).map(c=>N(a).reduce((b,u)=>b+e[u][c]*f[u],0))}function Le(e,o){const n=o.length;for(let r=0;r<n;r++){let m=r;for(let f=r+1;f<n;f++)Math.abs(e[f][r])>Math.abs(e[m][r])&&(m=f);[e[r],e[m]]=[e[m],e[r]],[o[r],o[m]]=[o[m],o[r]];for(let f=r+1;f<n;f++){const c=e[f][r]/e[r][r];for(let b=r;b<n;b++)e[f][b]-=c*e[r][b];o[f]-=c*o[r]}}const a=new Array(n).fill(0);for(let r=n-1;r>=0;r--)a[r]=(o[r]-e[r].slice(r+1).reduce((m,f,c)=>m+f*a[r+1+c],0))/e[r][r];return a}const G="/agentic-tutorial/",Ie="https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/mujoco.js",Fe="https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs",De=Object.assign({"../code/agentic_policies/__init__.py":Z,"../code/agentic_policies/arm/__init__.py":ee,"../code/agentic_policies/arm/assets/mujoco/agilex_piper/README.md":ne,"../code/agentic_policies/arm/assets/mujoco/aloha/README.md":te,"../code/agentic_policies/arm/assets/mujoco/franka_emika_panda/README.md":oe,"../code/agentic_policies/arm/assets/mujoco/i2rt_yam/README.md":se,"../code/agentic_policies/arm/assets/mujoco/stanford_tidybot/README.md":ae,"../code/agentic_policies/arm/assets/mujoco/unitree_g1/README.md":re,"../code/agentic_policies/arm/errors.py":ie,"../code/agentic_policies/arm/human.py":le,"../code/agentic_policies/arm/llm/__init__.py":de,"../code/agentic_policies/arm/llm/client.py":me,"../code/agentic_policies/arm/policies/__init__.py":fe,"../code/agentic_policies/arm/policies/agentic.py":pe,"../code/agentic_policies/arm/policies/base.py":ce,"../code/agentic_policies/arm/policies/scripted.py":he,"../code/agentic_policies/arm/run.py":_e,"../code/agentic_policies/arm/session.py":ue,"../code/agentic_policies/arm/sim/__init__.py":ge,"../code/agentic_policies/arm/sim/embodiments.py":be,"../code/agentic_policies/arm/sim/host.py":ye,"../code/agentic_policies/arm/sim/kitchen.py":we,"../code/agentic_policies/arm/sim/robot_api.py":ke,"../code/agentic_policies/arm/sim/robot_doc.py":ve,"../code/agentic_policies/arm/sim/sandbox.py":xe,"../code/agentic_policies/arm/sim/scenes.py":je,"../code/agentic_policies/arm/sim/tasks.py":qe,"../code/agentic_policies/arm/sim/world.py":Ne,"../code/agentic_policies/cli.py":Te,"../code/agentic_policies/models.py":Ee,"../code/agentic_policies/policy.py":Ae,"../code/agentic_policies/pusht.py":Se,"../code/agentic_policies/tools.py":Oe});let v=null,U=Promise.resolve(),T=null,k=null,He=0;const C=new Map,L=e=>postMessage({type:"status",state:"thinking",detail:e});self.llm=e=>new Promise((o,n)=>{const a=++He;C.set(a,{resolve:o,reject:n}),postMessage({type:"llm",id:a,body:e})}),self.checkFlags=()=>k?(Atomics.load(k,0)?1:0)|(Atomics.exchange(k,1,0)?2:0):0;let E=0,I=0;function Je(e){const o=performance.now();if(!E){E=o,I=e;return}const n=E+(e-I)*1e3-o;if(n>0)if(k)Atomics.wait(k,2,0,n);else{const a=o+n;for(;performance.now()<a;);}else n<-500&&(E=o,I=e)}function Be(e){const o=e.toJs({dict_converter:Object.fromEntries,create_pyproxies:!1});e.destroy(),o.type==="frame"?(Je(o.t),postMessage(o,[o.poses.buffer])):(o.type==="scene"&&(E=0),postMessage(o))}const F=new Set;let z=null;async function Ke(e,o){if(F.has(o))return;const n=await(await fetch(`${G}mujoco/${o}/SOURCE.json`)).json();await Promise.all(n.files.map(async a=>{const r=await fetch(`${G}mujoco/${o}/${a}`);a.endsWith(".xml")?(v.FS.mkdirTree(`/mujoco/${o}`),v.FS.writeFile(`/mujoco/${o}/${a}`,await r.text())):/\.(stl|obj|msh|png)$/.test(a)&&e.addFile(`robots/${o}/${a}`,new Uint8Array(await r.arrayBuffer()))})),F.add(o)}async function W(e){const o=z.embodiments.find(n=>n.name===e)||z.embodiments[0];o.robots.some(n=>!F.has(n))&&L(`loading the ${o.label}…`);for(const n of o.robots)await Ke(self.simHost,n)}async function Ge(e){e.flags&&(k=new Int32Array(e.flags)),L("loading the simulator…");const[{default:o},{loadPyodide:n}]=await Promise.all([import(Ie),import(Fe)]),[a,r]=await Promise.all([o(),n()]);v=r,self.simHost=Pe(a),L("loading Python…"),await v.loadPackage(["numpy"]);for(const[m,f]of Object.entries(De)){const c="/home/pyodide/"+m.slice(m.lastIndexOf("agentic_policies/"));v.FS.mkdirTree(c.slice(0,c.lastIndexOf("/"))),v.FS.writeFile(c,f)}v.setStdout({batched:m=>console.log(m)}),v.setStderr({batched:m=>console.warn(m)}),self.emitToPage=Be,await v.runPythonAsync(`import sys; sys.path.insert(0, '/home/pyodide')
+from agentic_policies.arm.session import Session`),T=v.globals.get("Session")(self.emitToPage),z=T.config().toJs({dict_converter:Object.fromEntries}),await W(e.embodiment||"panda"),postMessage({type:"config",config:z}),T.build(e.embodiment||"panda",e.scene||"cubes")}onmessage=({data:e})=>{if(e.type==="init"){Ge(e).catch(o=>postMessage({type:"status",state:"error",detail:`could not start: ${o.message||o}`}));return}if(e.type==="llm_reply"){const o=C.get(e.id);C.delete(e.id),e.error?o==null||o.reject(new Error(e.error)):o==null||o.resolve(e.text);return}T&&(k&&e.type==="stop"&&Atomics.store(k,0,1),k&&e.type==="interrupt"&&Atomics.store(k,1,1),k&&e.type==="start"&&Atomics.store(k,0,0),U=U.then(async()=>{e.type==="reset"&&await W(e.embodiment),T.receive(v.toPy(e))}).catch(o=>postMessage({type:"status",state:"error",detail:String(o.message||o)})))}})();

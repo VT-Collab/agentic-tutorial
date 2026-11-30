@@ -20,9 +20,9 @@ from .base import Context, Policy
 BUDGET = 30                 # model decisions per episode
 KEEP = 16                   # context entries the model reads besides the first observation (small models' context)
 DONE, STOPPED = "Task complete.", "Stopped: "
-PROMPT = """You control {label} at a table. Each turn you call exactly one tool, read what it returns, and decide again.
-The robot tools move the arms; `execute` runs Python against the robot API below, for anything the tools don't cover.
-Units are meters: +x away from the robot's start, +y left, +z up, the table top at z=0.
+PROMPT = """You control {label} {where}. Each turn you call exactly one tool, read what it returns, and decide again.
+The robot tools move the robot; `execute` runs Python against the robot API below, for anything the tools don't cover.
+Units are meters: +x away from the robot's start, +y left, +z up, {zero}.
 Call `done` when the task is complete, and `stop` if it can't be done safely. If the task is unclear, `ask_human`.{skills}
 
 {api}"""
@@ -68,12 +68,13 @@ def make_tools(ctx: Context, ns: dict, use_skills: bool) -> dict:
         return f"{text}\nRelations: {', '.join(sorted(world.relations()))}"
 
     def get_scene():
-        """The objects on the table (position, size, top height, grasp point), their relations (on, inside,
-        holding) and the arms (tool position, what each holds)."""
+        """The objects (position, size, top height, grasp point), their relations (on, inside, holding) and the
+        arms (tool position, what each holds)."""
         state = robot.get_state()
         arms = "; ".join(f"{a}: tool at {[round(v, 3) for v in s['tcp_position']]}, holding {s['holding']}"
                          for a, s in state["arms"].items())
-        return report(f"Objects:\n{ctx.objects_text()}") + f"\nArms: {arms}"
+        base = f"\nBase at {state['base']} (x, y, yaw)." if state.get("base") else ""
+        return report(f"Objects:\n{ctx.objects_text()}") + f"\nArms: {arms}" + base
 
     def move_to(x: float, y: float, z: float, arm: str = ""):
         """
@@ -82,7 +83,7 @@ def make_tools(ctx: Context, ns: dict, use_skills: bool) -> dict:
         Args:
             x: Meters, +x away from the robot's start.
             y: Meters, +y to the left.
-            z: Meters above the table top.
+            z: Meters up (from the table top, or the floor in a kitchen).
             arm: "left" or "right" on two-armed robots; empty picks the arm holding something, else the nearest.
         """
         ok = robot.move_to([x, y, z], arm=arm or None)
@@ -112,13 +113,24 @@ def make_tools(ctx: Context, ns: dict, use_skills: bool) -> dict:
 
     def close_gripper(arm: str = ""):
         """
-        Close the gripper on the object at the tool point (the tool point must be at the object's center height).
+        Close the gripper on the object at the tool point (the tool point must be at the object's grasp_point).
 
         Args:
             arm: "left" or "right" on two-armed robots; empty uses the arm that moved last.
         """
         held = robot.close_gripper(arm=arm or None)
         return report(f"Holding {held}." if held else "Grasped nothing.")
+
+    def go_to(name: str):
+        """
+        Drive the base to the spot in front of a counter, appliance or object, facing it. The arms reach only
+        a short way, so drive before working on something.
+
+        Args:
+            name: What to drive to, as get_scene names it.
+        """
+        ok = robot.go_to(name)
+        return report(("Arrived" if ok else "Could not get there") + f"; base at {robot.get_state()['base']}.")
 
     def execute(code: str):
         """
@@ -198,7 +210,8 @@ def make_tools(ctx: Context, ns: dict, use_skills: bool) -> dict:
         tool.__annotations__ = dict(getattr(fn, "__annotations__", {}))
         return tool
 
-    base = [get_scene, move_to, top_grasp, open_gripper, close_gripper, execute, ask_human, done, stop]
+    base = [get_scene] + ([go_to] if world.mobile else []) + [move_to, top_grasp, open_gripper, close_gripper,
+                                                               execute, ask_human, done, stop]
     if use_skills:
         base.append(save_skill)
     builtin = {f.__name__ for f in base}
@@ -230,7 +243,10 @@ class Agentic(Policy):
         ns = ctx.namespace()
         tools = make_tools(ctx, ns, use_skills)
         announce(ctx, tools, use_skills)
-        rho = PROMPT.format(label=ctx.world.emb.label, skills=SKILLS if use_skills else "", api=ctx.robot.doc())
+        kitchen = ctx.world.kind == "kitchen"
+        rho = PROMPT.format(label=ctx.world.emb.label, where="in a kitchen" if kitchen else "at a table",
+                            zero="the floor at z=0" if kitchen else "the table top at z=0",
+                            skills=SKILLS if use_skills else "", api=ctx.robot.doc())
         h = [tools["get_scene"]()]          # the first observation
         for k in range(BUDGET):
             notes = ctx.human.take_notes()

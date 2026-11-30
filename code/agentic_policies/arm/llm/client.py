@@ -44,7 +44,7 @@ class BrowserLLM(LLM):
 
 
 class MockLLM(LLM):
-    """No model needed: plays the agentic policy through 'put A on B' tasks, so everything runs offline.
+    """No model needed: plays the agentic policy through 'put A on B' and 'open X' tasks, so everything runs offline.
     Like a model would: act with code, save that code as a skill when it may, reuse a saved skill, finish.
     The human's corrections ("no, the green one") retarget the last placement."""
 
@@ -83,6 +83,12 @@ def _mock_agentic(messages: list[dict]) -> str:
                 pairs[-1] = (pairs[-1][0], tgt)
     called = [c for m in messages[1:] if m["role"] == "assistant"
               for c in re.findall(r'"name": "(\w+)"', _text(m.get("content")))]
+    units = mentions(task, re.findall(r'^- "([^"]+)" \(articulated\)', text, flags=re.M))
+    if units and re.search(r"\bopen\b", task.lower()):      # "open the fridge": by its handle
+        if "execute" not in called:
+            code = MOCK_HELPERS + "\n" + "\n".join(f"print({u!r}, 'open' if open_unit({u!r}) else 'not fully open')" for u in units)
+            return "Open it by the handle.\n" + _call("execute", code=code)
+        return _call("done", summary="Opened the " + ", ".join(units))
     if not pairs:
         return _call("ask_human", question="Which object should go where?") if "ask_human" not in called else \
             _call("stop", reason="I could not tell which objects to move.")
@@ -103,10 +109,11 @@ def _mock_agentic(messages: list[dict]) -> str:
 
 # what a capable model writes for "put A on B" on any robot (one arm, or a relay between two)
 MOCK_HELPERS = """\
-def move(name, target, arm):
+def move(name, target, arm=None):
     if robot.get_state()['mobile']:
         robot.go_to(name)
     o = robot.get_object(name)
+    arm = arm or robot.best_arm([o['position']])
     x, y, z = o['grasp_point']
     robot.move_to([x, y, z + 0.1], arm=arm)
     robot.open_gripper(arm=arm); robot.top_grasp(o['grasp_yaw'], arm=arm)
@@ -120,10 +127,13 @@ def move(name, target, arm):
             robot.go_to(target)
         t = robot.get_object(target)
         tx, ty, _ = t['position']
+        if t['kind'] == 'surface' and robot.get_state()['mobile']:   # a counter: the spot in front of the robot
+            b, half = robot.get_state()['base'], [d / 2 - 0.15 for d in t['dimensions'][:2]]
+            tx, ty = (min(max(b[k], t['position'][k] - half[k]), t['position'][k] + half[k]) for k in (0, 1))
         base = t['position'][2] + 0.02 if t['container'] else t['top_z'] + 0.01
     else:
         tx, ty, base = target[0], target[1], target[2] + 0.005
-    place = base + o['dimensions'][2] / 2 + (o['dimensions'][2] / 2 if suction else 0)
+    place = base + (o['dimensions'][2] if suction else z - (o['top_z'] - o['dimensions'][2]))
     robot.move_to([tx, ty, place + 0.08], arm=arm); robot.move_to([tx, ty, place], arm=arm)
     robot.open_gripper(arm=arm); robot.move_to([tx, ty, place + 0.08], arm=arm)
     return True
@@ -135,27 +145,34 @@ def open_unit(name, fraction=None):
     o = robot.get_object(name)
     h, n = np.array(o['handle']), np.array(o['front_normal'])
     arm = robot.best_arm([o['handle']])
-    yaw0 = math.atan2(-n[1], -n[0])
-    robot.open_gripper(arm=arm)
-    robot.move_to(list(h + n * 0.15), arm=arm); robot.side_grasp(yaw0, arm=arm)
-    robot.move_to(list(h + n * 0.15), arm=arm); robot.move_to(list(h), arm=arm)
+    yaw = math.atan2(-n[1], -n[0])
+    if robot.get_state()['mobile']:   # point from the base toward the handle, up to 60 deg off the front
+        b = robot.get_state()['base']
+        yaw += max(-1.05, min(1.05, (math.atan2(h[1] - b[1], h[0] - b[0]) - yaw + math.pi) % (2 * math.pi) - math.pi))
+    d = np.array([-math.cos(yaw), -math.sin(yaw), 0.0])
+    robot.open_gripper(arm=arm); robot.side_grasp(yaw, arm=arm)
+    robot.move_to(list(h + d * 0.15), arm=arm); robot.move_to(list(h), arm=arm)
     if robot.close_gripper(arm=arm) != name:
         return False
-    fraction = fraction or (0.8 if o['joint'] == 'prismatic' else 0.6)
-    q = o['open_limit'] * fraction
+    q = o['open_limit'] * (fraction or (0.8 if o['joint'] == 'prismatic' else 0.6))
     if o['joint'] == 'prismatic':
-        steps = [(h + n * abs(q) * k / 4, n) for k in range(1, 5)]
+        path = [h + n * abs(q) * k / 4 for k in range(1, 5)]
     else:
         c, axis = np.array(o['hinge']), np.array(o['axis']) / np.linalg.norm(o['axis'])
-        rot = lambda v, a: v * math.cos(a) + np.cross(axis, v) * math.sin(a) + axis * np.dot(axis, v) * (1 - math.cos(a))
-        steps = [(c + rot(h - c, q * k / 8), rot(n, q * k / 8)) for k in range(1, 9)]
-    for p, nk in steps:   # keep pointing into the handle as the front turns
-        robot.side_grasp(math.atan2(-nk[1], -nk[0]), arm=arm, pitch=math.asin(max(-1.0, min(1.0, nk[2]))))
-        robot.move_to(list(p), arm=arm)
+        turn = lambda v, a: v * math.cos(a) + np.cross(axis, v) * math.sin(a) + axis * np.dot(axis, v) * (1 - math.cos(a))
+        path = [c + turn(h - c, q * k / 8) for k in range(1, 9)]
+    if o['joint'] == 'prismatic' and robot.get_state()['mobile']:   # back up, pulling the drawer along
+        b = robot.get_state()['base']
+        robot.move_base(b[0] + n[0] * abs(q), b[1] + n[1] * abs(q), b[2])
+    else:
+        for p in path:
+            robot.move_to(list(p), arm=arm)
     robot.open_gripper(arm=arm)
     return robot.get_object(name)['open_fraction'] >= 0.45
 
 def transfer(name, target):
+    if robot.get_state()['mobile']:
+        return move(name, target)
     o, t = robot.get_object(name)['position'], robot.get_object(target)['position']
     first, second = robot.best_arm([o]), robot.best_arm([t])
     if first == second:

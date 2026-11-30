@@ -19,12 +19,12 @@ def main(argv=None) -> None:
     t.add_argument("--budget", type=int, default=25, help="model decisions per episode")
     t.add_argument("--gif", help="save the episode as a GIF")
 
-    a = sub.add_parser("arm", help="the site's showcase: an agentic policy on robot arms in MuJoCo")
+    a = sub.add_parser("arm", help="the site's showcase: an agentic policy on robots in MuJoCo")
     a.add_argument("tasks", nargs="*", default=["put the red cube on the green cube"],
                    help="one or more tasks, run in one session (skills saved in one are tools in the next)")
     a.add_argument("--model", default="mock", help=MODELS)
-    a.add_argument("--robot", default="panda", help="panda, piper, yam or aloha")
-    a.add_argument("--scene", default="cubes", help="cubes or sort")
+    a.add_argument("--robot", default="panda", help="panda, piper, yam, aloha or g1; in the kitchen tidybot or g1")
+    a.add_argument("--scene", default="cubes", help="cubes, sort or kitchen")
     a.add_argument("--skills", action="store_true", help="let the model save skills")
     a.add_argument("--viewer", action="store_true", help="watch in MuJoCo's viewer")
     a.add_argument("--interactive", action="store_true", help="type corrections and answers")

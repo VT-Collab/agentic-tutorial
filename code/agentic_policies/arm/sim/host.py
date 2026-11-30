@@ -211,18 +211,23 @@ class SimHost:
             out.append(L([int(c.geom1), int(c.geom2), float(c.frame[0]), float(c.frame[1]), float(c.frame[2]), float(c.dist)]))
         return out
 
-    # grasp welds: an equality defined inactive in the XML, switched on holding body2 where it is now
-    def weld(self, name: str, active: bool) -> None:
+    # grasp welds: an equality defined inactive in the XML, switched on holding body2 where it is now. A connect
+    # (a handle) is a ball joint at `point` (world), so a door can turn about the grasp
+    def weld(self, name: str, active: bool, point=None) -> None:
         m = self.model
         e = self.id("equality", name)
         if e < 0:
             raise ValueError(f"no equality {name}")
         if active:
             a, b = self.body(int(m.eq_obj1id[e])), self.body(int(m.eq_obj2id[e]))
-            inv = _conj(np.array(a.quat))
-            rel = _rotate(inv, np.array(b.pos) - np.array(a.pos))
-            rq = _mulq(inv, np.array(b.quat))     # x y z w
-            row = [0, 0, 0, *rel, rq[3], rq[0], rq[1], rq[2], 1]
+            if m.eq_type[e] == mujoco.mjtEq.mjEQ_CONNECT:
+                p = np.array(point if point is not None else b.pos, dtype=float)
+                row = [*_rotate(_conj(np.array(a.quat)), p - np.array(a.pos)), *_rotate(_conj(np.array(b.quat)), p - np.array(b.pos))]
+            else:
+                inv = _conj(np.array(a.quat))
+                rel = _rotate(inv, np.array(b.pos) - np.array(a.pos))
+                rq = _mulq(inv, np.array(b.quat))     # x y z w
+                row = [0, 0, 0, *rel, rq[3], rq[0], rq[1], rq[2], 1]
             m.eq_data[e, :len(row)] = row
         self.data.eq_active[e] = 1 if active else 0
 

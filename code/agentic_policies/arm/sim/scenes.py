@@ -23,7 +23,7 @@ SCENES = {
         "label": "Kitchen",
         "kind": "kitchen",
         "robot_start": (-1.25, 0.0, 0.0),
-        "embodiments": ["mobile_panda", "g1"],
+        "embodiments": ["tidybot", "g1"],
         "objects": [],   # built in kitchen.py
     },
 }

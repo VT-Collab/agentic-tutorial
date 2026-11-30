@@ -60,7 +60,7 @@ def test_agentic_policy_without_skills_saves_none():
     assert "on(red cube, green cube)" in out["relations"] and out["skills"] == []
 
 
-@pytest.mark.parametrize("robot", ["panda", "piper", "yam", "aloha"])
+@pytest.mark.parametrize("robot", ["panda", "piper", "yam", "aloha", "g1"])
 @pytest.mark.parametrize("scene,task,goal", [
     ("cubes", "put the red cube on the green cube", "on(red cube, green cube)"),
     ("sort", "put the orange block in the left bowl", "inside(orange block, left bowl)")])
@@ -68,3 +68,22 @@ def test_every_robot_picks_and_places(robot, scene, task, goal):
     pytest.importorskip("mujoco")
     from agentic_policies.arm import run_arm
     assert goal in run_arm(task, policy="scripted", robot=robot, scene=scene, log=lambda s: None)[0]["relations"]
+
+
+@pytest.mark.parametrize("robot", ["tidybot", "g1"])
+@pytest.mark.parametrize("task,goal", [("put the apple in the bowl", "inside(apple, bowl)"),
+                                       ("put the mug on the counter", "on(mug, counter)")])
+def test_mobile_robots_drive_and_place_in_the_kitchen(robot, task, goal):
+    pytest.importorskip("mujoco")
+    from agentic_policies.arm import run_arm
+    assert goal in run_arm(task, robot=robot, scene="kitchen", log=lambda s: None)[0]["relations"]
+
+
+@pytest.mark.parametrize("robot", ["tidybot", "g1"])
+@pytest.mark.parametrize("unit", ["top drawer", "cabinet", "fridge", "oven", "microwave"])
+def test_mobile_robots_open_things(robot, unit):
+    pytest.importorskip("mujoco")
+    from agentic_policies.arm.sim.robot_api import RobotAPI, open_unit
+    from agentic_policies.arm.sim.world import World
+    world = World(robot, "kitchen")
+    assert open_unit(RobotAPI(world), unit) and world.object_info(unit)["open_fraction"] >= 0.45

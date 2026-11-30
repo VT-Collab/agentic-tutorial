@@ -1,8 +1,8 @@
 # agentic-policies
 
 The code of [Agentic Policies: A Tutorial](https://collab.me.vt.edu/agentic-tutorial/), to run on your own machine:
-the agentic loop, the paper's Push-T example, and the site's showcase: the agentic policy on robot
-arms in MuJoCo (Panda, two Pipers, two YAMs, ALOHA).
+the agentic loop, the paper's Push-T example, and the site's showcase: the agentic policy on robots in MuJoCo,
+at a table (Panda, two Pipers, two YAMs, ALOHA, the G1 humanoid) and in a kitchen (TidyBot, G1).
 
 ```bash
 pip install "agentic-policies[all] @ git+https://github.com/VT-Collab/agentic-tutorial#subdirectory=code"
@@ -18,6 +18,7 @@ agentic-policies pusht --variant stop --model ollama:qwen3:8b       # base, stru
 agentic-policies arm "put the red cube on the green cube" --robot yam --viewer
 agentic-policies arm "put the red cube on the green cube" "put the blue cube on the red cube" --skills \
     --robot aloha --model openrouter:openai/gpt-oss-120b --interactive
+agentic-policies arm "open the fridge" --scene kitchen --robot tidybot --viewer
 ```
 
 Models: `mock`, `hf:<repo>` (transformers), `ollama:<name>` (cloud models after `ollama signin`),
