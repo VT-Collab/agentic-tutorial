@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <script src="%BASE_URL%coi-serviceworker.js"></script>   <!-- cross-origin isolation on GitHub Pages -->
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Showcase · Agentic Policies</title>
@@ -28,10 +29,9 @@
         </section>
       </div>
       <div id="toast" hidden></div>
-      <div id="queue" hidden></div>
     </section>
     <aside>
-      <h1><a href="/" class="home">Agentic Policies</a></h1>
+      <h1><a href="../" class="home">Agentic Policies</a></h1>
       <div class="row">
         <label>Robot <select id="embodiment"></select></label>
         <label>Scene <select id="scene"></select></label>

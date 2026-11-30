@@ -1,12 +1,16 @@
-# Agentic policies playground
+# Agentic policies site
+
+Static: Python (Pyodide), MuJoCo and the models all run in the visitor's browser. No backend.
 
 ```bash
 cd site
-cp .env.example .env      # optional
-docker compose up --build
+docker compose up --build        # dev server: http://localhost:5173 (home), /showcase/, /tutorial/
 ```
 
-Open http://localhost:5173 (home), /showcase, /tutorial.
-From other machines: run `deploy/dev-https/make-cert.sh` once, then open https://<this machine's IP>:8443 (accept the certificate warning).
+Publish: build into `docs/` and commit it. GitHub Pages serves that folder.
 
-Tests: `docker compose run --rm backend pytest -q`
+```bash
+cd site
+mkdir -p ../docs && docker compose run --rm --user "$(id -u):$(id -g)" -v "$PWD/../docs:/docs" -e OUT_DIR=/docs frontend npm run build
+```
+Without Docker: `cd site/frontend && npm ci && npm run build`.

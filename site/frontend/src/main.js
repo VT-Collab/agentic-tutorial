@@ -3,20 +3,17 @@ import * as models from "./tutorial/models.js";
 
 const $ = (id) => document.getElementById(id);
 const viewer = new Viewer($("canvas"));
-let ws = null;
-// ?engine=mujoco: everything runs in this browser (src/mj/worker.js) instead of on the backend
-const MUJOCO = new URLSearchParams(location.search).get("engine") === "mujoco";
+// Everything runs in this browser: MuJoCo and the methods in a worker (src/mj/worker.js), models on the page.
 let worker = null;
 let config = null;
 let running = false;
 let reviewTimer = null;
 
-// Model choices beyond the server's mock: Qwen3-4B on this GPU, OpenRouter with the visitor's own key, and the
-// visitor's local Ollama. The server never calls a model: it sends llm_request and this page answers (llm/bridge.py).
+// Model choices beyond the mock: Qwen3-4B on this GPU, OpenRouter with the visitor's own key, and the visitor's
+// local Ollama. All of them are called from this page.
 const OPENROUTER_PICKS = ["openai/gpt-oss-120b", "deepseek/deepseek-v4.1-flash", "z-ai/glm-5.3",
   "google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free"];
 const PAGE_MODEL = "Qwen3-4B";
-const PAGE_CONTEXT = 12288;        // tokens; prompts with the robot API, memory and code need more than WebLLM's 4096
 const modelInfo = new Map();       // select value -> { vision, tools }
 let ollamaModels = null;
 let gpu = null;
@@ -27,7 +24,7 @@ const STATUS = {
 };
 
 async function init() {
-  config = MUJOCO ? await startWorker() : await (await fetch("/api/config")).json();
+  config = await startWorker();
   fill($("scene"), config.scenes);
   fillRobots();
   fill($("policy"), config.policies.map((p) => ({ ...p, label: p.planned ? `${p.label} (soon)` : p.label, disabled: p.planned })));
@@ -39,7 +36,6 @@ async function init() {
   }
   await fillModels();
   showBlurb();
-  connect();
 }
 
 function note(text) {
@@ -109,23 +105,6 @@ $("ollama-use").onclick = async () => {
   }
 };
 
-// The server's model calls, answered here and streamed back as OpenAI chunks
-const calls = new Map();
-async function answerRequest(m) {
-  const ctl = new AbortController();
-  calls.set(m.id, ctl);
-  try {
-    const body = m.body.model === PAGE_MODEL ? { ...m.body, context: PAGE_CONTEXT } : m.body;
-    await models.stream(body, (chunk) => send({ type: "llm_chunk", id: m.id, chunk }),
-      { signal: ctl.signal, onProgress: (p) => setStatus("thinking", p.text) });
-    send({ type: "llm_done", id: m.id });
-  } catch (e) {
-    if (!ctl.signal.aborted) send({ type: "llm_error", id: m.id, error: String(e.message || e) });
-  } finally {
-    calls.delete(m.id);
-  }
-}
-
 function fill(sel, items) {
   sel.innerHTML = "";
   for (const it of items) {
@@ -176,27 +155,14 @@ async function answerModel(m) {
   worker.postMessage({ type: "llm_reply", id: m.id, text, error });
 }
 
-function connect() {
-  if (MUJOCO) return;        // the worker built the default scene already
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const q = new URLSearchParams({ embodiment: $("embodiment").value, scene: $("scene").value });
-  ws = new WebSocket(`${proto}://${location.host}/ws?${q}`);
-  ws.onmessage = (e) => handle(JSON.parse(e.data));
-  ws.onclose = () => setStatus("error", "Disconnected. Reload to reconnect.");
-}
-
 function send(msg) {
-  if (MUJOCO) return worker?.postMessage(msg);
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  worker?.postMessage(msg);
 }
 
 function handle(m) {
   switch (m.type) {
-    case "scene": $("queue").hidden = true; viewer.load(m); break;
-    case "llm_request": answerRequest(m); break;
-    case "llm_cancel": calls.get(m.id)?.abort(); break;
+    case "scene": viewer.load(m); break;
     case "frame": viewer.frame(m.poses); break;
-    case "queue": $("queue").hidden = false; $("queue").textContent = `In line: ${m.position}`; break;
     case "status": setStatus(m.state, m.detail); break;
     case "log": log(m.role, m.text, m.image); break;
     case "episode": $("log").innerHTML = ""; $("plan").hidden = true; streams.clear(); stick = true; $("latest").hidden = true; break;

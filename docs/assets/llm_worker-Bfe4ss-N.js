@@ -1,0 +1,1 @@
+(function(){"use strict";const l="https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.87/lib/index.js";let e=null;const n=[];self.onmessage=s=>e?e.onmessage(s):n.push(s),import(l).then(({WebWorkerMLCEngineHandler:s})=>{e=new s;for(const t of n.splice(0))e.onmessage(t)})})();

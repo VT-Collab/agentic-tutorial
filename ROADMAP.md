@@ -34,6 +34,21 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## Branch static (2026-11-30): GitHub Pages, no backend
+Worktree ../agentic-policies-static. Everything runs in the visitor's browser: tutorial (Pyodide), showcase on the
+MuJoCo engine (Panda; cubes and sort scenes; MEMO, DROC, TrajGen, scripted), models from models.js (Qwen3-4B on
+WebGPU, Sign in with OpenRouter, local Ollama). Removed: site/backend (PyBullet, MEMO-agentic/opencode, the other
+robots and the kitchen), prod compose, Caddy, the showcase's WebSocket mode.
+Served from ./docs by GitHub Pages at https://collab.me.vt.edu/agentic-tutorial/ (org site VT-Collab/vt-collab.github.io).
+- [x] Build to ./docs with base /agentic-tutorial/ (vite.config.js); relative page links; robot files via BASE_URL
+- [x] Cross-origin isolation on Pages: public/coi-serviceworker.js (MIT, v0.1.7), first script in each page
+- [x] .nojekyll; package-lock.json; compose project `agentic-tutorial` (own subnet, so it can run beside ex-arc)
+- [x] Checked as Pages serves it (python http.server, no COOP/COEP): home, tutorial (stand-in), showcase MEMO/mock
+      Done; all three pages crossOriginIsolated; no failed requests
+- [ ] Ben: commit docs/, push `static`, then repo Settings > Pages > Deploy from branch `static`, folder /docs
+- [ ] Rebuild docs/ after every frontend change (site/README.md has the command)
+- [ ] More robots in the browser showcase (Phase 3), an in-browser MEMO-agentic (Phase 2)
+
 ## Branch ex-arc (2026-11-30): no ARC, models from the visitor's browser
 The server holds no keys and calls no model. Every model request goes over the session's WebSocket to the page,
 which runs it and streams back OpenAI-format chunks. Providers, all in the browser:

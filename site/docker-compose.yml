@@ -1,29 +1,14 @@
-# Local development: http://localhost:5173
+# Local development: http://localhost:5173. The site is static; this only runs Vite's dev server.
+name: agentic-tutorial
 services:
-  backend:
-    build: ./backend
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
-    env_file:
-      - path: .env
-        required: false
-    volumes:
-      - ./backend:/srv
-    ports:
-      - "8000:8000"
-
   frontend:
     build:
       context: ./frontend
-      target: dev
-    environment:
-      BACKEND_URL: http://backend:8000
     volumes:
       - ./frontend:/app
       - /app/node_modules
     ports:
       - "5173:5173"
-    depends_on:
-      - backend
 
   # HTTPS for other machines, so their browsers allow WebGPU: https://<this machine's IP>:8443
   # Run deploy/dev-https/make-cert.sh once first. The certificate is self-signed; browsers warn once.
@@ -56,7 +41,7 @@ networks:
     ipam:
       # fixed range: must not overlap your Wi-Fi/LAN or VPN (172.17-172.24 are taken by the VT VPN);
       # change DEV_SUBNET/DEV_GATEWAY in .env if it does.
-      config: [{ subnet: "${DEV_SUBNET:-192.168.213.0/24}", gateway: "${DEV_GATEWAY:-192.168.213.1}" }]
+      config: [{ subnet: "${DEV_SUBNET:-192.168.214.0/24}", gateway: "${DEV_GATEWAY:-192.168.214.1}" }]
 
 volumes:
   ollama:

@@ -1,16 +1,10 @@
-// Renders whatever the backend's scene message describes. Z is up, as in pybullet.
+// Renders the scene message from the MuJoCo worker. Z is up.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
-import { STLLoader } from "three/addons/loaders/STLLoader.js";
-import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 
 const ROBOT_TINT = 0xb4b8bd;
-const meshCache = new Map();
 
 export class Viewer {
   constructor(canvas) {
@@ -237,17 +231,6 @@ export class Viewer {
       geom.computeVertexNormals();
       mat.side = THREE.DoubleSide;        // some CAD parts are open shells
       put(geom);
-    } else if (v.geom === "mesh") {
-      holder.scale.set(...(v.scale || [1, 1, 1]));
-      loadMesh(v.mesh).then((obj) => {
-        obj.traverse((o) => {
-          if (o.isMesh) {
-            if (!v.textured) o.material = mat;    // scanned objects keep their own texture
-            o.castShadow = o.receiveShadow = true;
-          }
-        });
-        holder.add(obj);
-      }).catch((e) => console.warn("mesh failed", v.mesh, e));
     }
   }
 }
@@ -368,23 +351,4 @@ function woodTexture(base) {
   wood.colorSpace = THREE.SRGBColorSpace;
   wood.anisotropy = 8;
   return wood;
-}
-
-function loadMesh(url) {
-  if (!meshCache.has(url)) {
-    const ext = url.split(".").pop().toLowerCase();
-    let p;
-    // some pybullet_data OBJs have stray "l" elements, which make OBJLoader draw the whole group as lines
-    if (ext === "obj") p = fetch(url).then((r) => r.text()).then((t) => new OBJLoader().parse(t.replace(/^l .*$/gm, "")));
-    // STL has per-face normals only; smooth them but keep edges sharper than 30 deg
-    else if (ext === "stl") p = new STLLoader().loadAsync(url).then((g) => new THREE.Mesh(toCreasedNormals(g, Math.PI / 6)));
-    else if (ext === "glb") p = new GLTFLoader().loadAsync(url).then((g) => g.scene);
-    else if (ext === "dae") p = new ColladaLoader().loadAsync(url).then((c) => {
-      c.scene.rotation.set(0, 0, 0); // collada files carry their own up axis; pybullet ignores it
-      return c.scene;
-    });
-    else p = Promise.reject(new Error(`unsupported mesh ${ext}`));
-    meshCache.set(url, p);
-  }
-  return meshCache.get(url).then((o) => o.clone(true));
 }

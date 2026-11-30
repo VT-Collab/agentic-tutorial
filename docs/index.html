@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <script src="/agentic-tutorial/coi-serviceworker.js"></script>   <!-- cross-origin isolation on GitHub Pages -->
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agentic Policies</title>
+  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/home-Gb6yncv9.css">
+</head>
+<body>
+  <main>
+    <h1>Agentic Policies</h1>
+    <p class="lede">
+      An off-the-shelf language model plus a harness that connects it to a robot. The model acts in a closed loop:
+      it decides what to sense or how to move, sees the result, and decides again. No robot data, no training.
+    </p>
+    <svg class="loop" viewBox="0 0 640 190" role="img" aria-label="The loop: the model writes an action, the robot's tools run it, the observation returns to the model's context">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f09100"/></marker></defs>
+      <rect x="20" y="55" width="170" height="80" rx="12" class="node"/>
+      <text x="105" y="90" class="t">model π</text><text x="105" y="114" class="s">reads τ, ρ, h</text>
+      <rect x="450" y="55" width="170" height="80" rx="12" class="node"/>
+      <text x="535" y="90" class="t">tools 𝒯</text><text x="535" y="114" class="s">sense · move · remember</text>
+      <path d="M190,72 C300,30 340,30 450,72" class="edge" marker-end="url(#arr)"/>
+      <text x="320" y="22" class="e">action aₖ (code)</text>
+      <path d="M450,118 C340,160 300,160 190,118" class="edge" marker-end="url(#arr)"/>
+      <text x="320" y="182" class="e">observation oₖ₊₁ → context h</text>
+    </svg>
+    <div class="cards">
+      <a class="card" href="tutorial/">
+        <h2>Tutorial</h2>
+        <p>Build an agentic policy from scratch in your browser, one small cell at a time.</p>
+        <span>Start →</span>
+      </a>
+      <a class="card" href="showcase/">
+        <h2>Showcase</h2>
+        <p>Watch TrajGen, MEMO and DROC run a robot arm in your browser. Interrupt and correct them.</p>
+        <span>Open →</span>
+      </a>
+    </div>
+    <footer>VT Collab</footer>
+  </main>
+</body>
+</html>

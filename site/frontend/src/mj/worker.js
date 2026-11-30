@@ -2,6 +2,7 @@
 // robot API and world logic (py/app). It speaks the same messages the backend's WebSocket did.
 import { createHost } from "./sim_host.js";
 
+const BASE = import.meta.env.BASE_URL;      // the site's path: "/" locally, "/<repo>/" on GitHub Pages
 const MUJOCO = "https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/mujoco.js";
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs";
 const SOURCES = import.meta.glob("./py/**/*.{py,md}", { query: "?raw", import: "default", eager: true });
@@ -53,11 +54,11 @@ function emit(pyMsg) {
 }
 
 async function loadRobots(host) {
-  const { robots } = await (await fetch("/mujoco/index.json")).json();
+  const { robots } = await (await fetch(`${BASE}mujoco/index.json`)).json();
   for (const dir of robots) {
-    const src = await (await fetch(`/mujoco/${dir}/SOURCE.json`)).json();
+    const src = await (await fetch(`${BASE}mujoco/${dir}/SOURCE.json`)).json();
     await Promise.all(src.files.map(async (f) => {
-      const r = await fetch(`/mujoco/${dir}/${f}`);
+      const r = await fetch(`${BASE}mujoco/${dir}/${f}`);
       if (f.endsWith(".xml")) {
         py.FS.mkdirTree(`/mujoco/${dir}`);
         py.FS.writeFile(`/mujoco/${dir}/${f}`, await r.text());
