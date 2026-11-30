@@ -3,28 +3,13 @@ services:
   backend:
     build: ./backend
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
-    env_file: .env
-    environment:
-      # the key stays in llm-relay; model-written code runs in this container
-      LLM_BASE_URL: http://172.29.0.1:8001/v1
-      LLM_API_KEY: ${RELAY_TOKEN:?set RELAY_TOKEN in .env}
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - ./backend:/srv
     ports:
       - "8000:8000"
-    depends_on:
-      - llm-relay
-
-  # Host networking: VPN clients such as Cisco AnyConnect (VT) cut off containers on Docker's bridge
-  # networks from the internet, but leave the host's own traffic alone. Only the relay needs to go out.
-  # It listens on the compose network's gateway, so it is reachable from the containers, not the LAN.
-  llm-relay:
-    build: ./backend
-    command: uvicorn app.llm_relay:app --host 172.29.0.1 --port 8001
-    network_mode: host
-    env_file: .env      # LLM_BASE_URL, LLM_API_KEY, RELAY_TOKEN
-    volumes:
-      - ./backend:/srv
 
   frontend:
     build:
@@ -40,7 +25,20 @@ services:
     depends_on:
       - backend
 
-  # optional local model: docker compose --profile ollama up
+  # HTTPS for other machines, so their browsers allow WebGPU: https://<this machine's IP>:8443
+  # Run deploy/dev-https/make-cert.sh once first. The certificate is self-signed; browsers warn once.
+  https:
+    image: nginx:1.27.5-alpine
+    ports:
+      - "8443:443"
+    volumes:
+      - ./deploy/dev-https/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/dev-https/certs:/certs:ro
+    depends_on:
+      - frontend
+
+  # a local Ollama for the page's "Use local Ollama" (the browser reaches it at localhost:11434):
+  #   docker compose --profile ollama up
   ollama:
     image: ollama/ollama:0.5.7
     profiles: ["ollama"]
@@ -56,8 +54,9 @@ services:
 networks:
   default:
     ipam:
-      # fixed so the backend can find the relay at the gateway; 172.17-172.24 are taken by the VT VPN
-      config: [{ subnet: 172.29.0.0/16, gateway: 172.29.0.1 }]
+      # fixed range: must not overlap your Wi-Fi/LAN or VPN (172.17-172.24 are taken by the VT VPN);
+      # change DEV_SUBNET/DEV_GATEWAY in .env if it does.
+      config: [{ subnet: "${DEV_SUBNET:-192.168.213.0/24}", gateway: "${DEV_GATEWAY:-192.168.213.1}" }]
 
 volumes:
   ollama:

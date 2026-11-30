@@ -1,4 +1,4 @@
-"""Chat client for any OpenAI-compatible endpoint (vLLM on ARC, litellm, ollama, llama-server)."""
+"""Model clients. The server calls no model itself: real models run in the visitor's browser (llm/bridge.py)."""
 
 from __future__ import annotations
 
@@ -11,46 +11,44 @@ from ..sim.tasks import mentions, pick_place_pairs
 
 # reasoning models think before answering; DeepSeek often uses ~6k tokens of thinking on code prompts
 MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "16000"))
+MODEL_NAME = re.compile(r"[\w.:/@+-]{1,160}")
 
 
 class LLM:
     name = "base"
     vision = False     # True: policies attach a picture of the scene to each request
+    tools = False      # True: the model can call tools (opencode needs this)
 
     def chat(self, messages: list[dict], on_delta=None, **kw) -> str:
         raise NotImplementedError
 
 
-class OpenAICompatible(LLM):
-    def __init__(self, model: str, base_url: str, api_key: str = "none", temperature: float = 0.2,
-                 extra_body: dict | None = None, timeout: float = 300, vision: bool = False):
-        from openai import OpenAI
-        self.name, self.vision = model, vision
-        self.model, self.temperature, self.extra_body = model, temperature, extra_body or {}
-        # ARC's gateway answers 429/503 when busy; the client retries those with backoff
-        self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout, max_retries=4)
+class BrowserLLM(LLM):
+    """A model the visitor picked on the page, reached through the bridge."""
+
+    def __init__(self, model: str, bridge, vision: bool = False, tools: bool = False, temperature: float = 0.2):
+        self.name, self.bridge, self.vision, self.tools, self.temperature = model, bridge, vision, tools, temperature
 
     def chat(self, messages, on_delta=None, **kw):
         """Streams, so reasoning and text can be shown live: on_delta(kind, text), kind in {thinking, text}."""
-        stream = self.client.chat.completions.create(
-            model=self.model, messages=messages, temperature=kw.get("temperature", self.temperature),
-            max_tokens=kw.get("max_tokens", MAX_TOKENS), extra_body=self.extra_body or None, stream=True)
+        body = {"model": self.name, "messages": messages, "temperature": kw.get("temperature", self.temperature),
+                "max_tokens": kw.get("max_tokens", MAX_TOKENS), "stream": True}
         parts, finish = [], None
-        for chunk in stream:
-            if not chunk.choices:
+        for chunk in self.bridge.stream(body):
+            choice = (chunk.get("choices") or [None])[0]
+            if not choice:
                 continue
-            finish = chunk.choices[0].finish_reason or finish
-            d = chunk.choices[0].delta
-            thinking = getattr(d, "reasoning_content", None) or getattr(d, "reasoning", None) \
-                or (d.model_extra or {}).get("reasoning_content") or (d.model_extra or {}).get("reasoning")
+            finish = choice.get("finish_reason") or finish
+            d = choice.get("delta") or {}
+            thinking = d.get("reasoning_content") or d.get("reasoning")
             if thinking and on_delta:
                 on_delta("thinking", thinking)
-            if d.content:
-                parts.append(d.content)
+            if d.get("content"):
+                parts.append(d["content"])
                 if on_delta:
-                    on_delta("text", d.content)
+                    on_delta("text", d["content"])
         if finish == "length" and not parts:
-            print(f"{self.model}: hit max_tokens={kw.get('max_tokens', MAX_TOKENS)} while thinking; empty reply", flush=True)
+            print(f"{self.name}: hit max_tokens={body['max_tokens']} while thinking; empty reply", flush=True)
         return "".join(parts)
 
 
@@ -270,22 +268,15 @@ def _text(content) -> str:
     return "\n".join(p.get("text", "") for p in content or [] if isinstance(p, dict) and p.get("type") == "text")
 
 
-def _env_list(name: str) -> list[str]:
-    return [m.strip() for m in os.environ.get(name, "").split(",") if m.strip()]
-
-
-def make_llm(spec: str | None) -> LLM:
-    """spec: 'mock', 'mock-vision', or a model name served at LLM_BASE_URL."""
-    spec = spec or os.environ.get("LLM_DEFAULT_MODEL", "mock")
-    if spec in ("mock", "mock-vision"):
+def make_llm(spec: str | None, bridge=None, vision: bool = False, tools: bool = False) -> LLM:
+    """spec: 'mock', 'mock-vision', or a model the visitor picked on the page (run by the page, via bridge)."""
+    if not spec or spec in ("mock", "mock-vision") or bridge is None or not MODEL_NAME.fullmatch(spec):
         llm = MockLLM()
         llm.vision = spec == "mock-vision"
         return llm
-    extra = json.loads(os.environ.get("LLM_EXTRA_BODY", "{}") or "{}")
-    return OpenAICompatible(model=spec, base_url=os.environ.get("LLM_BASE_URL", "http://localhost:4000/v1"),
-                            api_key=os.environ.get("LLM_API_KEY", "none"), extra_body=extra,
-                            vision=spec in _env_list("LLM_VISION_MODELS"))
+    return BrowserLLM(spec, bridge, vision=vision, tools=tools)
 
 
 def available_models() -> list[str]:
-    return ["mock", "mock-vision", *[m for m in _env_list("LLM_MODELS") if not m.startswith("mock")]]
+    """The models the server knows; the page adds the ones it runs."""
+    return ["mock", "mock-vision"]

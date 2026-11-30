@@ -81,7 +81,7 @@ class TrajGen(Policy):
                 return
             for note in ctx.human.take_notes():
                 feedback += f"Human feedback: {note}\n"
-            # the original can send an empty turn; ARC's gateway rejects empty messages
+            # the original can send an empty turn; some endpoints reject empty messages
             messages.append({"role": "user", "content": feedback or "(no printed output)"})
             reply = ctx.ask_llm(messages)
             messages.append({"role": "assistant", "content": reply})

@@ -16,14 +16,12 @@ from .policies import PLANNED, POLICIES
 from .sim.embodiments import EMBODIMENTS
 from .sim.scenes import SCENES, embodiments_for
 from .worker import worker_main
-from .tutorial_api import router as tutorial_router
 
 MAX_SESSIONS = int(os.environ.get("MAX_SESSIONS", "4"))
 IDLE_TIMEOUT_S = float(os.environ.get("IDLE_TIMEOUT_S", "900"))
 CTX = mp.get_context("spawn")
 
 app = FastAPI(title="agentic policies playground")
-app.include_router(tutorial_router)
 app.mount("/assets/pybullet_data", StaticFiles(directory=pybullet_data.getDataPath()), name="pybullet_data")
 app.mount("/assets/robots", StaticFiles(directory=Path(__file__).resolve().parent.parent / "assets" / "robots"), name="robots")
 app.mount("/assets/objects", StaticFiles(directory=Path(__file__).resolve().parent.parent / "assets" / "objects"), name="objects")
@@ -70,10 +68,10 @@ async def session(ws: WebSocket):
     await ws.accept()
     params = dict(ws.query_params)
     await _wait_for_slot(ws)
-    inbox, out = CTX.Queue(), CTX.Queue()
+    inbox, out, replies = CTX.Queue(), CTX.Queue(), CTX.Queue()     # replies: the page's model output
     interrupt, stop = CTX.Event(), CTX.Event()
     init = {"embodiment": params.get("embodiment", "panda"), "scene": params.get("scene", "cubes")}
-    proc = CTX.Process(target=worker_main, args=(inbox, out, interrupt, stop, init, agent_slots), daemon=True)
+    proc = CTX.Process(target=worker_main, args=(inbox, out, interrupt, stop, init, agent_slots, replies), daemon=True)
     proc.start()
     last_seen = time.monotonic()
     closed = asyncio.Event()
@@ -124,12 +122,15 @@ async def session(ws: WebSocket):
                 inbox.put(msg)
             elif kind in ("say", "approve", "forget", "memory_add", "memory_edit", "memory_delete"):
                 inbox.put(msg)
+            elif kind in ("llm_chunk", "llm_done", "llm_error"):
+                replies.put(msg)
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         closed.set()
         stop.set()
         inbox.put({"type": "close"})
+        replies.put(None)
         for t in tasks:
             t.cancel()
         await asyncio.to_thread(proc.join, 3)

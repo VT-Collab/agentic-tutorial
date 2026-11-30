@@ -40,6 +40,11 @@
         <label>Method <select id="policy"></select></label>
         <label>Model <select id="model"></select></label>
       </div>
+      <div class="row providers">
+        <button id="or-sign" type="button">Sign in with OpenRouter</button>
+        <button id="ollama-use" type="button" title="Models from Ollama on this computer, including cloud models after ollama signin">Use local Ollama</button>
+      </div>
+      <p id="model-note" hidden></p>
       <p id="blurb"></p>
       <details id="differs" hidden><summary>Differences from the paper</summary><ul></ul></details>
       <form id="task-form">

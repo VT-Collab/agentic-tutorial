@@ -7,7 +7,6 @@ dependencies = [
   "uvicorn[standard]>=0.30",
   "pybullet==3.2.7",
   "numpy>=1.26,<3",
-  "openai>=1.40",
   "pyyaml>=6",
 ]
 

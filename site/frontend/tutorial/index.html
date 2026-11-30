@@ -4,328 +4,1059 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Tutorial · Agentic Policies</title>
-  <link rel="stylesheet" href="/src/tutorial/tutorial.css" />
+  <link rel="stylesheet" href="/src/tutorial/tt.css" />
 </head>
 <body>
   <main>
     <article id="notebook">
       <header>
         <a href="/" class="crumb">Agentic Policies</a>
-        <h1>Build an agentic policy</h1>
+        <h1>Agentic policies: a tutorial</h1>
         <p class="lede">
-          An agentic policy is an off-the-shelf language model plus a <em>harness</em> that connects it to a robot.
-          The model acts in a closed loop: it decides what to sense or how to move, sees the result, and decides again.
-          Here you build one from scratch, about 60 lines of Python, one cell at a time.
+          Agentic policies can complete general-purpose manipulation tasks without any additional training or
+          fine-tuning. They pair an off-the-shelf language model with a <em>harness</em> that the designer builds
+          around the model to connect it to the robot. The model then acts in a closed loop: it decides what to sense
+          or how to move, observes the result, and decides again.
         </p>
-        <p class="hint">Each cell runs in your browser. Edit anything. <kbd>Shift</kbd>+<kbd>Enter</kbd> runs a cell.</p>
+        <div id="model-card">
+          <div class="row">
+            <span class="dot"></span>
+            <span id="model-state">Checking for WebGPU…</span>
+          </div>
+          <div class="row">
+            <label>Model <select id="model"></select></label>
+            <button id="load" class="primary">Load the model</button>
+            <button id="run-all" class="run-batch" title="Run every section except Your turn">Run all</button>
+            <a id="colab" target="_blank" rel="noopener" hidden>Open in Colab</a>
+          </div>
+          <div id="model-bar" hidden><div id="model-fill"></div></div>
+          <div class="row tools">
+            <button id="download" title="All sections except Your turn, as one script for the paper's packages">Download script</button>
+            <button id="reset-all" title="Your edits are kept in this browser">Reset all edits</button>
+          </div>
+        </div>
+        <p class="hint">
+          This page is the paper's running example, live. Every cell runs in your browser and can be edited;
+          <kbd>Shift</kbd>+<kbd>Enter</kbd> runs a cell, and running a cell first runs the cells it needs that
+          haven't run yet. Setup code is folded away; open it to see everything that runs.
+        </p>
       </header>
 
-      <section id="world">
-        <h2><span>0</span> The world</h2>
+      <section>
+        <h2><span>1</span> Introduction</h2>
         <p>
-          A table, three blocks and a gripper. The world is provided (it stands in for a real robot and its
-          controllers); everything after this cell is yours to build. Run it, and the table appears on the right.
+          This tutorial is for designers who want to build an agentic policy. We explain how these policies work and
+          what the designer must provide, and we build a working example step by step. We begin by defining an agentic
+          policy, describing the loop that it runs, and listing what the designer must provide. We then assemble these
+          pieces into a minimal implementation, give you a version of the task to solve yourself, and end with the
+          paper's three challenges: grounding, learning and safety.
         </p>
-        <div class="cell"><script type="text/x-python">
-world.reset()
-print(world.detect())
+        <div class="example">
+          <div class="ex-label">Example</div>
+          <p>
+            We use one running example throughout: Push-T (Chi et al., 2023). A robot must push a T-shaped block across
+            a table until the block matches a goal pose. In these boxes we build an agentic policy for Push-T, one step
+            at a time. In order, the code of Steps 1 to 6 forms one script that runs an episode of this task.
+          </p>
+          <h4>Step 1: Install</h4>
+          <p>
+            In the paper this step installs the simulator and the model libraries with pip. Here they are already
+            loaded in your browser, and the model runs on this page instead of through <code>torch</code> and
+            <code>transformers</code>.
+          </p>
+          <div class="cell boiler" data-title="Step 1: imports"><script type="text/x-python">
+import json, os
+os.environ["SDL_VIDEODRIVER"] = "dummy"    # render without a display
+import gymnasium as gym, gym_pusht, imageio, numpy as np
+from runtime import generate, manual_seed, tool_schema  # the model on this page, in place of torch and transformers
 </script></div>
+
+          <h4>Step 2: Push-T setup</h4>
+          <p>
+            We create the simulator and start an episode from the initial state fixed by <code>SEED</code>. The robot
+            is a disc, the arena is <span class="m">512 \times 512</span> pixels, and all positions are in pixels.
+            <code>frames</code> collects the rendered frames of the episode, and <code>block</code> returns the
+            position of a point on the block (by default its centre of mass).
+          </p>
+          <div class="cell" data-id="sim"><script type="text/x-python">
+SEED = 0    # fixes the initial block pose and the model's sampling
+
+sim = gym.make("gym_pusht/PushT-v0").unwrapped
+sim.reset(seed=SEED)       # start the episode
+frames = [sim.render()]    # one frame per control step, saved as a GIF
+COM = (0, 45)              # block's centre of mass, block frame (px)
+
+# A point of the block in the arena (px): by default its centre of mass.
+def block(point=COM):
+    return np.array(sim.block.local_to_world(point))
+</script></div>
+          <p>
+            The simulator accepts one command: a target position for the robot. We wrap this command in two motion
+            primitives. <code>goto</code> moves the robot straight to a point, and <code>approach</code> first circles
+            around the block, so that the robot reaches a point next to the block without bumping into it. These two
+            functions are the robot's API in our example.
+          </p>
+          <div class="cell"><script type="text/x-python">
+# Move the robot straight to point p. Each control step t sends one robot
+# action u, a target position for the simulator's PD controller. After 8
+# steps the robot is within 3 px of p.
+def goto(p):
+    for t in range(8):
+        u = np.clip(p, 15, 497)    # stay inside the arena
+        sim.step(u)
+        frames.append(sim.render())
+
+# Move the robot to point p without touching the block: circle the block
+# at a safe radius, the shorter way round, and then go in.
+def approach(p):
+    c, robot = block(), np.array(sim.agent.position)
+    start, end = (np.arctan2(*(q - c)[::-1]) for q in (robot, p))
+    turn = (end - start + np.pi) % (2 * np.pi) - np.pi
+    for angle in np.linspace(start, start + turn, 4):
+        goto(c + 115 * np.array([np.cos(angle), np.sin(angle)]))
+    goto(p)
+</script></div>
+        </div>
       </section>
 
-      <section id="tools">
-        <h2><span>1</span> Tools <span class="m">\mathcal{T}</span></h2>
+      <section>
+        <h2><span>2</span> What is an agentic policy?</h2>
         <p>
-          Tools are the model's only connection to the robot. Some sense, some move, some do neither.
-          You decide what each tool returns, because that is all the model will ever see.
-          The docstrings matter: they become the model's manual.
+          We define an <em>agentic policy</em> as a system with two parts. The first is a <em>model</em>: a
+          general-purpose language or vision-language model that makes the decisions, and whose weights are fixed and
+          are not trained for the robot or the task. The second is a <em>harness</em>: everything that the designer
+          builds around the model to connect it to the robot. The harness determines what the model observes, what
+          actions it can invoke, and what is retained.
         </p>
-        <div class="cell"><script type="text/x-python">
-def detect():
-    """Where every block is: {name: [x, y, z]} in meters, z at the block's center."""
-    return world.detect()
-
-def move_to(x, y, z):
-    """Move the gripper in a straight line to (x, y, z)."""
-    return world.move_to(x, y, z)
-
-def grasp():
-    """Close the gripper. It holds a block if the gripper is at that block's center."""
-    return world.grasp()
-
-def release():
-    """Open the gripper. A held block drops onto whatever is below it."""
-    world.release()
-
-def done(summary):
-    """Call this when the task is complete."""
-    world.finished = summary
-    print("done:", summary)
-
-TOOLS = [detect, move_to, grasp, release, done]
-</script></div>
-        <p>Before handing the tools to a model, be the model yourself: pick up the red block.</p>
-        <div class="cell"><script type="text/x-python">
-red = detect()["red block"]
-move_to(red[0], red[1], 0.15)   # above it
-move_to(*red)                   # down to its center
-grasp()
-move_to(red[0], red[1], 0.15)   # lift
-print("holding:", world.holding)
-</script></div>
-      </section>
-
-      <section id="actions">
-        <h2><span>2</span> Actions are code</h2>
         <p>
-          The model's action <span class="m">a_k</span> is a short program written against the tools.
-          Running it returns an observation: whatever it printed, or the error.
+          Critically, the model acts in a closed loop: it decides what to sense or how to move, observes the result,
+          and decides again. Agentic policies do not call the tools in a fixed sequence chosen by the designer; the
+          model decides which tools to call, and in what order, while the policy runs.
         </p>
-        <div class="eq">o_{k+1} = \mathrm{Exec}(a_k)</div>
-        <div class="cell"><script type="text/x-python">
-namespace = {f.__name__: f for f in TOOLS}     # all that action code can call
-
-def execute(action):
-    """Exec(a): run the action, return the observation."""
-    return run_code(action, namespace)
-
-a = "print(detect())"
-o = execute(a)
-print(o)
-</script></div>
-        <p class="aside">
-          One action can take a long time: <code>move_to</code> sends many low-level commands before it returns.
-          So <span class="m">k</span> counts the model's decisions and <span class="m">t</span> counts the robot's control
-          steps. Watch both counters on the right.
+        <p>
+          Several names are in use for parts of this space, including <em>code as policies</em> (Liang et al., 2023),
+          <em>agent as policy</em> (Jia et al., 2026), <em>LLM as policy</em> (Zhang et al., 2026),
+          <em>robot-use agent</em> (Chu et al., 2026) and <em>agentic manipulation policy</em> (Chen et al., 2026).
+          We use <em>agentic policy</em> as the umbrella term. All of them rely on a model with fixed weights acting
+          through tools that the designer provides. This stands in contrast to vision-language-action models, which are
+          trained end-to-end on robot data to map images and language directly to motor commands (Brohan et al., 2023;
+          Kim et al., 2024; Black et al., 2024).
         </p>
       </section>
 
-      <section id="context">
-        <h2><span>3</span> Context <span class="m">h</span></h2>
+      <section>
+        <h2><span>3</span> How do agentic policies work?</h2>
         <p>
-          The model never sees the scene directly. It sees what its actions returned. The context is that record,
-          and it grows by one (action, observation) pair per decision.
+          An agentic policy runs like a conversation loop between a model and a robot. The model reads the task and its
+          prompt, together with what it has done and observed so far, and writes an action. The action is executed:
+          typically it senses the scene or moves the robot. The result (an observation) is handed back to the model,
+          which then writes the next action. The loop ends when the model declares the task complete, or when a budget
+          set by the designer runs out. One run of this loop is an <em>episode</em>.
         </p>
-        <div class="eq">h_{k+1} = (h_k,\ a_k,\ o_{k+1})</div>
-        <div class="cell"><script type="text/x-python">
-world.reset()
-h = Context()                          # h_0 is empty
-h.append((a, execute(a)))              # h_1
-b = "move_to(0, 0, 0.2)\nprint('gripper at', detect())"
-h.append((b, execute(b)))              # h_2
+        <p>We write an agentic policy as</p>
+        <div class="eq">a_k \sim \pi(\cdot \mid \tau, \rho, h_k)</div>
+        <p>
+          where <span class="m">\pi</span> is the off-the-shelf model with fixed weights and
+          <span class="m">k = 0, 1, 2, \ldots</span> counts the model's decisions within the episode. The
+          <em>task</em> <span class="m">\tau</span> is given by the user in natural language. The <em>prompt</em>
+          <span class="m">\rho</span> (the system prompt) is provided by the designer. The <em>context</em>
+          <span class="m">h_k</span> is everything the model has done and observed so far in this episode, starting
+          from an initial context <span class="m">h_0</span>. The output <span class="m">a_k \in \mathcal{A}</span>
+          is the next <em>action</em>: a block of code or a tool call. We write <span class="m">\sim</span> because
+          the action is sampled: given the same inputs, the model may write a different action each time.
+        </p>
+        <p>
+          The <em>harness</em> is everything else that the designer provides, and it has three parts: the prompt, the
+          tools, and the runtime. The <em>tools</em> <span class="m">\mathcal{T}</span> are the functions that the
+          model's actions call to sense the scene and move the robot. The <em>runtime</em> is the program that runs the
+          loop. The tools don't appear in the equation because the model never reads their implementation: it reads
+          their descriptions, which are part of the prompt, and what they return, which becomes part of the context.
+        </p>
+
+        <h3>Model</h3>
+        <p class="role">The designer selects the model <span class="m">\pi</span>.</p>
+        <p>
+          The designer can trade off between a smaller, faster model and a larger model with greater reasoning
+          capabilities. Many models also expose a setting for how much they reason before answering; more reasoning
+          takes time, but could improve the answer. The model can be hosted locally or remotely, and it must write its
+          actions in a form that the runtime can execute.
+        </p>
+        <div class="example">
+          <div class="ex-label">Example</div>
+          <h4>Step 3: The model</h4>
+          <p>
+            Our model is <code>LittleLamb-ToolCalling</code>, an open-weight language model with 0.3 billion
+            parameters (the menu at the top also offers Qwen3-4B). It sits at the small and fast end of the tradeoff,
+            and we switch its reasoning off. <code>pi</code> is the one function through which we query the model. Its
+            inputs are a task, a prompt, a context, and the tools whose descriptions the model reads; its output is the
+            text that the model writes.
+          </p>
+          <div class="cell"><script type="text/x-python">
+MODEL = "LittleLamb-0.3B"    # set by the menu at the top of the page
+manual_seed(SEED)            # in place of torch.manual_seed(SEED)
+
+# Sample an action from the model: a_k ~ pi(. | tau, rho, h_k). The task
+# and the prompt form the system message, and the tokenizer adds the
+# description of each tool to it. The context h = [o, a, o, ...] follows
+# as messages: observations in the role "user", actions "assistant".
+async def pi(tau, rho, h, tools):
+    messages = [{"role": "system", "content": f"{tau}\n{rho}"}]
+    for i, text in enumerate(h):
+        role = "assistant" if i % 2 else "user"
+        messages.append({"role": role, "content": text})
+    reply = await generate(MODEL, messages, tools=tools, enable_thinking=False,
+                           max_new_tokens=64, temperature=0.7, top_p=0.8)
+    return reply.strip()
 </script></div>
+          <details class="peek"><summary>How the model runs in your browser</summary>
+            <p class="aside">
+              In the paper, <code>pi</code> loads the model with <code>transformers</code>: the tokenizer's chat
+              template writes the messages and tool descriptions into a prompt, and <code>model.generate</code> samples
+              a reply. Here <code>generate</code> (in <code>runtime.py</code>, below) builds the same prompt with the
+              same template and sends it to the model running on this page: WebLLM for Qwen3-4B, Transformers.js for
+              LittleLamb. In the browser a model call is asynchronous, so <code>pi</code> is <code>async</code> and the
+              loops below <code>await</code> it. <code>manual_seed</code> seeds the sampling, so a run repeats on this
+              page, but the browser's random numbers are not torch's, so your run differs from the paper's.
+            </p></details>
+        </div>
+
+        <h3>Tools</h3>
+        <p class="role">The designer specifies the tools <span class="m">\mathcal{T}</span>.</p>
+        <p>
+          The tools should be the model's only connection to the robot. Some tools sense (detect an object, capture an
+          image, read a force sensor). Some move the robot (go to a pose, close the gripper, run a learned policy).
+          Others do neither, such as calling another model or declaring the task complete. Each tool has two parts: a
+          description that the model reads, and an implementation that runs when the tool is called. Because the model
+          never reads the implementation, the description should make clear what the tool does, how precise it is,
+          what preconditions it has, and what else it changes.
+        </p>
+        <div class="example">
+          <div class="ex-label">Example</div>
+          <h4>Step 4: The tools</h4>
+          <p>
+            We give the model three tools. <code>push_block</code> and <code>rotate_block</code> move the robot so that
+            the block translates or rotates by a requested amount, and <code>done</code> declares the task complete.
+            Each tool is a Python function: its docstring is the description that the model reads, and its body is the
+            implementation.
+          </p>
+          <p>
+            Every tool (besides an accepted <code>done</code>) returns the same kind of observation, written by
+            <code>observe</code>: the block's remaining position error and angle error, whether each is within the
+            tolerance <code>TOL</code>, and the correction that would remove it. <code>complete</code> checks whether
+            both errors are within tolerance.
+          </p>
+          <div class="cell" data-id="observe"><script type="text/x-python">
+TOL = 4    # tolerance on position error (px) and angle error (deg)
+
+# What the tools return: the block's remaining error to the goal, as JSON
+# text. A helper, not a tool in T.
+def observe():
+    goal = sim.get_goal_pose_body(sim.goal_pose)   # the block at the goal
+    dx, dy = goal.local_to_world(COM) - block()    # at the centre of mass
+    deg = np.degrees(goal.angle - sim.block.angle)
+    deg = (deg + 180) % 360 - 180                  # wrap to [-180, 180)
+    position, angle = round(np.hypot(dx, dy)), round(abs(deg))
+    return json.dumps({
+        "position": {"error_px": position,
+                     "within_tolerance": position < TOL,
+                     "move_block_by": {"dx": round(dx), "dy": round(dy)}},
+        "angle": {"error_deg": angle,
+                  "within_tolerance": angle < TOL,
+                  "rotate_block_by_deg": round(deg)}})
+
+# Whether position and angle are both within tolerance.
+def complete():
+    o = json.loads(observe())
+    return all(error["within_tolerance"] for error in o.values())
+</script></div>
+          <p>
+            The first tool's implementation calls the robot's API from Step 2: the robot moves to a point behind the
+            block and pushes the block along the requested direction.
+          </p>
+          <div class="cell" data-id="push"><script type="text/x-python">
+def push_block(dx: float, dy: float):
+    """
+    Translate the block to reduce the position error. Typically lands
+    within 15 px, and it also changes the block angle by a few deg
+    (occasionally up to 40). Returns the new observation.
+
+    Args:
+        dx: Signed pixels to move the block along x. For a full
+            correction pass position.move_block_by.dx unchanged.
+        dy: Signed pixels to move the block along y. For a full
+            correction pass position.move_block_by.dy unchanged.
+    """
+    if complete():
+        return "Refused: the task is complete, call done. " + observe()
+    d = np.array([dx, dy]) + 1e-6    # the push; never exactly zero
+    c = block()
+    start = c - 110 * d / np.linalg.norm(d)    # 110 px behind the block
+    approach(start)
+    # The robot is a disc of radius 15 px. Find the fraction of the way
+    # from start to c at which it touches the block.
+    touch = min(shape.segment_query(tuple(start), tuple(c), 15).alpha
+                for shape in sim.block.shapes)
+    goto(start + touch * (c - start) + d)      # reach the block and push
+    return observe()
+</script></div>
+          <p>
+            <code>rotate_block</code> pushes one end of the bar of the T sideways. <code>done</code> is refused while an
+            error is outside tolerance, so the model cannot end the episode by wrongly declaring the task complete. By
+            contrast, <code>push_block</code> and <code>rotate_block</code> are refused once both errors are within
+            tolerance, and their message tells the model to call <code>done</code>; without it, our small model rarely
+            calls <code>done</code>.
+          </p>
+          <div class="cell" data-id="rotate"><script type="text/x-python">
+def rotate_block(deg: float):
+    """
+    Rotate the block to reduce the angle error. At most 60 deg per call,
+    typically achieves three quarters of the request, and it also shifts
+    the block position by about 45 px. Returns the new observation.
+
+    Args:
+        deg: Signed degrees to rotate the block. For a full correction
+            pass angle.rotate_block_by_deg unchanged, with the same sign.
+    """
+    if complete():
+        return "Refused: the task is complete, call done. " + observe()
+    deg = np.clip(deg, -60, 60)
+    side = 60 * np.sign(deg)    # the sign picks an end of the T's bar
+    reach = -15 + 100 * abs(np.radians(deg))    # how far to push it (px)
+    approach(block((side, -40)))                # next to that end
+    goto(block((side, reach)))                  # push it sideways
+    return observe()
+
+def done():
+    """
+    Declare the task complete. Call this only when position and angle are
+    both within tolerance.
+    """
+    if not complete():
+        return "Refused: the task is not complete. " + observe()
+    return "Task complete."
+
+T = [push_block, rotate_block, done]
+</script></div>
+        </div>
+
+        <h3>Prompt</h3>
+        <p class="role">The designer writes the system prompt <span class="m">\rho</span>.</p>
+        <p>
+          The prompt tells the model its role, documents the tools, and states any rules for operating the robot. Rules
+          in the prompt guide the model, but they are not guarantees. The prompt should be task-invariant: the policy
+          uses the same prompt for every task it attempts. Information about the task at hand belongs in the task
+          <span class="m">\tau</span>, which the user writes.
+        </p>
+        <div class="example">
+          <div class="ex-label">Example</div>
+          <h4>Step 5: The prompt</h4>
+          <p>
+            Our prompt states the model's role, how to use the tools, and when to declare the task complete. It does not
+            state the task: the task is <code>tau</code> in Step 6, which is passed to <code>pi</code> separately. Our
+            small model needs one change of layout: <code>pi</code> writes the task as the first line of the system
+            message, above the prompt, and the user messages carry the observations.
+          </p>
+          <div class="cell" data-id="prompt"><script type="text/x-python">
+rho = ( # the system prompt
+    "You control a robot that moves a block on a table. Each turn you "
+    "receive an observation with the block's remaining position error "
+    "and angle error, and you call exactly one tool. The tools are "
+    "imprecise and each one disturbs the other error, so read the new "
+    "observation after every call and decide what to correct next. The "
+    "task is complete when position and angle are both within tolerance: "
+    "then call done.")
+</script></div>
+          <p>
+            We don't type the tool descriptions a second time. Inside <code>pi</code>, each tool's signature and
+            docstring are converted into the format this model was trained to read, and added to the system message.
+            For <code>done</code>, the model reads:
+          </p>
+          <div class="cell"><script type="text/x-python">
+print(json.dumps(tool_schema(done)))
+</script></div>
+        </div>
+
+        <h3>Runtime</h3>
+        <p class="role">The designer provides the runtime.</p>
+        <p>
+          The runtime is the program that runs the loop. At each decision it gives the model the task, the prompt and the
+          context, and receives an action. It executes this action using the tools, and appends the action and what it
+          returns to the context. It ends the episode when the model declares the task complete or the budget runs out.
+          Unlike a tool, the runtime is not something the model chooses to call: it runs at every decision, and the
+          model should not be able to change it.
+        </p>
+        <div class="example">
+          <div class="ex-label">Example</div>
+          <h4>Step 6: The runtime</h4>
+          <p>
+            <code>execute</code> reads the tool call in the text that the model wrote, calls that tool, and returns
+            what the tool returns. If the text is not a valid call, or the tool raises an exception, the error message is
+            returned as the observation.
+          </p>
+          <div class="cell" data-id="execute"><script type="text/x-python">
+# Execute an action with the tools: o_{k+1} = Exec_T(a_k). The action is
+# one tool call, written as JSON. If it cannot be executed, the
+# observation is an error message.
+def execute(a):
+    try:
+        call = json.loads(a[a.find("{"):a.rfind("}") + 1])
+        tool = {f.__name__: f for f in T}[call["name"]]
+        return tool(**call["arguments"])
+    except Exception as error:
+        return (f"Error: {error!r}. Reply with exactly one tool call. "
+                f"{observe()}")
+
+tau = "Push the T-shaped block to the goal pose."    # from the user
+BUDGET = 25    # model decisions per episode
+</script></div>
+          <p>
+            The loop gives the model the task <code>tau</code>, the prompt and the context, executes the action, and
+            appends the action and its observation to the context <code>h</code>. The episode ends when
+            <code>done</code> is accepted, or after <code>BUDGET</code> decisions. At the end the runtime prints the
+            <em>goal coverage</em>, the fraction of the goal region that the block covers (higher is better), and saves
+            the episode, which you can replay on the right.
+          </p>
+          <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+h = [observe()]    # the context starts with one observation
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    # This small model reads only the latest observation, h[-1:]. Given
+    # all of h, it repeats its previous action.
+    a = await pi(tau, rho, h[-1:], T)    # a_k ~ pi(. | tau, rho, h_k)
+    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
+    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break    # done was accepted
+
+ended = o == "Task complete."
+print("Ended by the model." if ended else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
+</script></div>
+          <p>
+            Two lines of the runtime are concessions to our small model. The context starts with one observation, and
+            the model reads only the latest one, <code>h[-1:]</code>. We return to these choices under Context, below.
+          </p>
+        </div>
+
+        <h3>Actions</h3>
+        <p class="role">The policy generates its actions <span class="m">a \in \mathcal{A}</span>.</p>
+        <p>
+          Each action is a block of code or a tool call, written by the model against the tool set. The model can go
+          further and write tools of its own, such as a routine for a grasp it uses often; saved for later episodes,
+          such an action is a <em>skill</em>. Executing an action takes time: it may loop, read sensors and command
+          many motions before it returns. So we distinguish the <em>agent actions</em> <span class="m">a_k</span>
+          written by the model from the <em>robot actions</em> <span class="m">u_t</span> sent to the robot at each
+          control step <span class="m">t</span>. The two run on different clocks. While the model writes, no new robot
+          actions are issued, so each agent action should leave the robot in a state where it can safely wait.
+        </p>
+        <div class="example">
+          <div class="ex-label">Example</div>
+          <p>The first action of your run, <span class="m">a_0</span>:</p>
+          <div class="cell local"><script type="text/x-python">
+print(h[1])
+</script></div>
+          <p>
+            In this minimal example every action is one tool call. In the paper's run the first action is
+            <code>rotate_block</code> with <code>deg</code> -150: the model copied the angle from the first observation,
+            and the tool limited the rotation to 60 degrees. Executing that one agent action sent 48 robot actions
+            <span class="m">u_t</span> to the simulator: six calls to <code>goto</code> of 8 control steps each. The step
+            counter on the right counts them.
+          </p>
+        </div>
+
+        <h3>Context</h3>
+        <p class="role">The policy collects its context <span class="m">h</span>.</p>
+        <p>
+          The model does not directly observe the scene. It observes only what the runtime gives it, which is chiefly
+          what its actions return. Executing <span class="m">a_k</span> returns an observation
+          <span class="m">o_{k+1}</span>, and both are appended to the context:
+        </p>
+        <div class="eq">o_{k+1} = \mathrm{Exec}_{\mathcal{T}}(a_k), \qquad h_{k+1} = (h_k,\, a_k,\, o_{k+1})</div>
+        <p>
+          The observation may contain object positions from a perception tool, an image, a return value, or an error
+          message. The runtime decides which part of the context the model reads at each decision. For now the initial
+          context <span class="m">h_0</span> is empty; Section 6 adds long-term memory.
+        </p>
+        <div class="example">
+          <div class="ex-label">Example</div>
+          <p>
+            Before the first decision, the runtime places a first observation in the context. After the first decision
+            of your run, the context holds three entries: the first observation, the action, and the observation that it
+            returned.
+          </p>
+          <div class="cell local"><script type="text/x-python">
+for i in range(3):
+    print(f"h[{i}]: {' '.join(h[i].split())}")
+</script></div>
+          <p>
+            Compare the two observations. Each tool disturbs the error that the other one reduces, and the model learns
+            how large this disturbance is only from the next observation. At its next decision the model reads only the
+            latest observation: given all of <code>h</code>, our small model gets confused and repeats its previous
+            action.
+          </p>
+        </div>
       </section>
 
-      <section id="prompt">
-        <h2><span>4</span> Prompt <span class="m">\rho</span></h2>
+      <section id="diy">
+        <h2><span>4</span> Your turn: Push-A</h2>
         <p>
-          The prompt gives the model its role, documents the tools and states the rules. It stays the same for every
-          task. Rules here guide the model but don't guarantee anything; limits that must hold go in the tools
-          (chapter 9).
+          The same arena, the same robot and the same API, but the block is now an A. Your job is the harness: decide
+          what the model should observe, write tools that move the A, and write the prompt. The runtime from Step 6
+          works unchanged once <code>observe</code>, <code>T</code> and <code>rho</code> are yours.
         </p>
+        <div class="cell restore" data-scope="push-a" data-restore="sim observe push rotate prompt execute"
+             data-title="Start again from the policy of Steps 1 to 6"></div>
         <div class="cell"><script type="text/x-python">
-def make_prompt(tools):
-    return f"""You control a robot arm above a table by writing Python.
-Each turn, reply with one ```python block. You will see its printed output next turn.
+sim = gym.make("gym_pusht/PushT-v0", shape="A").unwrapped    # page only: an A-shaped block
+sim.reset(seed=SEED)
+frames = [sim.render()]
+COM = tuple(sim.block.center_of_gravity)    # the A's centre of mass, block frame (px)
+tau = "Push the A-shaped block to the goal pose."
 
-Tools:
-{tool_docs(tools)}
+# block() fixed its default point when it was defined: define it again for the A
+def block(point=COM):
+    return np.array(sim.block.local_to_world(point))
 
-Rules:
-- Units are meters. x is forward, y is left, z is up; the table is at z = 0.
-- Lift to z = 0.15 before moving sideways, so you don't knock other blocks.
-- Call done(summary) when the task is complete."""
-
-PROMPT = make_prompt(TOOLS)
-print(PROMPT)
+print("The A's pieces, in its own frame (px, y down):")
+for shape in sim.block.shapes:
+    print("  ", [tuple(round(c) for c in v) for v in shape.get_vertices()])
+print("Centre of mass:", tuple(round(c, 1) for c in COM))
 </script></div>
-      </section>
-
-      <section id="model">
-        <h2><span>5</span> Model <span class="m">\pi</span></h2>
-        <p>
-          Any chat model works. A small model is fast, a large one reasons better. To run without a key, start with
-          <code>scripted_model</code>: a stand-in that follows a fixed plan (it is not smart; read it in
-          <a href="#runtime">the runtime</a>). Then pick a real model from the menu and rerun.
-        </p>
-        <div class="cell" data-model-picker><script type="text/x-python">
-model = scripted_model
-
-reply = model([{"role": "system", "content": PROMPT},
-               {"role": "user", "content": "Task: put the red block on the blue block"}])
-print(reply)
-</script></div>
-      </section>
-
-      <section id="loop">
-        <h2><span>6</span> The loop</h2>
-        <p>
-          Now the agentic policy itself. At each step the model sees the task <span class="m">\tau</span>, the prompt
-          <span class="m">\rho</span> and the context <span class="m">h_k</span>, and writes the next action.
-          The episode ends when the model calls <code>done</code> or the budget runs out.
-        </p>
-        <div class="eq">a_k \sim \pi(\cdot \mid \tau,\ \rho,\ h_k)</div>
+        <p>Some things to think about:</p>
+        <ul>
+          <li>Which of the T's tools still work? <code>push_block</code> only uses the centre of mass, but
+            <code>rotate_block</code> pushes the T's bar at points that are empty space on an A.</li>
+          <li>Where can the robot push to turn an A? Its feet, its apex, the crossbar?</li>
+          <li>What should the descriptions say, so that a 0.3B model calls the right tool with the right numbers?</li>
+          <li>Does the T's observation still tell the model what it needs? Are its tolerances right for an A?</li>
+        </ul>
         <div class="cell"><script type="text/x-python">
-def policy(task, prompt, h):
-    """a_k ~ pi(. | task, prompt, h_k): show the model everything so far, get its next action."""
-    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": task}]
-    for a, o in h:
-        messages += [{"role": "assistant", "content": a}, {"role": "user", "content": o}]
-    return code_from(model(messages))
+# Your harness for the A. Keep observe and complete from Step 4, or write your own.
+# Each tool needs a docstring (what the model reads) and must return an observation.
 
-def run_episode(task, h=(), budget=10):
-    """One attempt at a task: decide, act, observe, repeat."""
-    h = Context(h)
-    for k in range(budget):
-        a = policy(task, PROMPT, h)    # decide
-        o = execute(a)                 # act and observe
-        h.append((a, o))               # remember
-        if world.finished:
-            break
-    return h
+def rotate_block(deg: float):
+    """
+    Describe what this tool does, how precise it is, and what else it disturbs.
 
-world.reset()
-h = run_episode("Task: put the red block on the blue block")
-print("success:", world.on("red block", "blue block"), "| decisions k =", len(h), "| control steps t =", world.t)
+    Args:
+        deg: Describe the argument.
+    """
+    if complete():
+        return "Refused: the task is complete, call done. " + observe()
+    # Move the robot so that the A turns by about deg degrees.
+    return observe()
+
+T = [push_block, rotate_block, done]
+
+rho = rho     # rewrite the prompt for the A if you like
 </script></div>
-        <p>
-          That's a complete agentic policy. Notice what isn't there: no fixed sequence of calls. The model chose to look
-          before moving and when to stop. A scripted policy would hard-code those choices.
-        </p>
+        <details class="peek solution"><summary>One way to do it</summary>
+          <div class="cell optional"><script type="text/x-python">
+def rotate_block(deg: float):
+    """
+    Rotate the block to reduce the angle error. At most 60 deg per call,
+    and it also shifts the block position. Returns the new observation.
+
+    Args:
+        deg: Signed degrees to rotate the block. For a full correction
+            pass angle.rotate_block_by_deg unchanged, with the same sign.
+    """
+    if complete():
+        return "Refused: the task is complete, call done. " + observe()
+    deg = np.clip(deg, -60, 60)
+    side = -48 * np.sign(deg)    # the sign picks a foot of the A
+    reach = 135 - 100 * abs(np.radians(deg))    # how far to push it up (px)
+    approach(block((side, 160)))                # below that foot
+    goto(block((side, reach)))                  # push it upward
+    return observe()
+
+T = [push_block, rotate_block, done]
+</script></div>
+        </details>
+        <p>Then run the loop of Step 6 with your harness:</p>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+h = [observe()]
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    a = await pi(tau, rho, h[-1:], T)
+    o = execute(a)
+    h += [a, o]
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break
+
+print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("push_a.gif", frames, fps=10, loop=0)
+</script></div>
       </section>
 
       <section id="grounding">
-        <h2><span>7</span> Grounding: what the model sees, and how it acts</h2>
+        <h2><span>5</span> Challenge 1: grounding</h2>
         <p>
-          Models can say how a task should be solved; connecting that to the robot's perception and motion is the hard
-          part. Start with perception. Make <code>detect</code> return only the block names, and run the same episode.
+          The model reasons in text, and the robot runs on sensor data and low-level actions. <em>Grounding</em> converts
+          between the two, in both directions, and it passes through the tools: the scene reaches the model only through
+          what the tools return, and the model moves the robot only by calling them. Tools that do more of the grounding
+          are easier for the model to use, but the designer must engineer each of them, and they limit what the policy
+          can observe and do.
         </p>
-        <div class="cell"><script type="text/x-python">
-def detect():
-    """The names of the blocks on the table."""
-    return list(world.detect())         # no positions
 
-namespace = {f.__name__: f for f in TOOLS[1:] + [detect]}
-PROMPT = make_prompt([detect] + TOOLS[1:])
-world.reset()
-h = run_episode("Task: put the red block on the blue block")
-print("success:", world.on("red block", "blue block"))
+        <h3>How does the model see?</h3>
+        <p>
+          Our <code>observe</code> reads the block pose directly from the simulator. A robot with a camera must first
+          recover this pose from its sensor data. The sketch below is one way to do so; each numbered step is a choice
+          for the designer. It is pseudocode and does not run.
+        </p>
+        <pre class="pseudo">
+# Perceptual grounding: from camera images to the text the model reads.
+# Each step is a choice of the designer.
+def describe_scene(names=("T-shaped block", "goal region")):
+    rgb, depth = camera.read()              # 1. color and depth images
+    # 2. Pixels to 3D points in the robot frame. K: camera intrinsics.
+    # cam_pose: the camera's pose in the robot frame (from calibration).
+    points = to_points(depth, K, cam_pose)
+    objects = []
+    for name, mask in segment(rgb, names):  # 3. links a name to pixels
+        p = points[mask]                    #    the object's 3D points
+        objects.append({"name": name,
+                        "pose": fit_pose(p, name),    # 4. its state
+                        "size": extent(p),
+                        "affordances": affordances(name, p)})
+    relations = relate(objects)             # 5. e.g., "block near goal"
+    o = {"objects": objects, "relations": relations}
+    return json.dumps(o)                    # 6. the observation o</pre>
+        <p>
+          Our <code>observe</code> is the special case that skips steps 1 to 3 and 5: it reads the poses of the block
+          and the goal (step 4), and returns only their differences, as the corrections that the tools take (step 6).
+        </p>
+
+        <h3>How does the model act?</h3>
+        <p>
+          A tool such as "move the block to the goal" is easy for the model to call, but the designer must engineer how
+          the robot acts on it. A tool such as <code>goto</code> can produce any motion, but the model must get every
+          number right. The tools of Step 4 sit in the middle: the model closes the loop by reading the errors and
+          choosing which one to correct. <code>move_block_to_goal</code> moves this loop into one task-level tool,
+          with the model's choice replaced by a fixed rule: correct the angle first, then the position.
+        </p>
+        <div class="cell restore" data-scope="structured" data-restore="sim observe push rotate prompt execute"
+             data-title="Start again from the policy of Steps 1 to 6"></div>
+        <div class="cell"><script type="text/x-python">
+# The loop that the model ran with the tools of Step 4, now in one tool:
+# read the errors, correct the angle or else the position, and repeat.
+def move_block_to_goal():
+    """
+    Move the block to the goal pose, position and angle. Returns the new
+    observation.
+    """
+    if complete():
+        return "Refused: the task is complete, call done. " + observe()
+    for i in range(10):    # at most 10 corrections per call
+        o = json.loads(errors())
+        if not o["angle"]["within_tolerance"]:
+            rotate_block(o["angle"]["rotate_block_by_deg"])
+        elif not o["position"]["within_tolerance"]:
+            push_block(**o["position"]["move_block_by"])
+        else: break
+    return observe()
+
+# What the tools now return: the errors without the corrections, which
+# the tool applies itself. If they were kept, the model would copy dx
+# and dy into move_block_to_goal, which takes no arguments.
+errors = observe    # observe of Step 4, under a new name
+def observe():
+    o = json.loads(errors())
+    del o["position"]["move_block_by"], o["angle"]["rotate_block_by_deg"]
+    return json.dumps(o)
+
+T = [move_block_to_goal, done]
+</script></div>
+        <p>The loop of Step 6, unchanged:</p>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+h = [observe()]
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    a = await pi(tau, rho, h[-1:], T)
+    o = execute(a)
+    h += [a, o]
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break
+
+print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("move_block_to_goal.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
-          The tools fixed what the model could know. Now the other end: how coarse should motion tools be?
-          <code>move_to</code> can do anything, but the model has to get every number right. A tool like
-          <code>stack</code> is easy to call but does one thing. Try giving a real model both.
+          In the paper this policy completes 23 of 24 episodes (seeds 0 to 23), most of them in three decisions, against
+          13.3 decisions with the tools of Step 4. The decisions did not disappear: the rule that makes them is now code
+          that the designer wrote and must maintain. And the policy can only do what the tool offers: it cannot rotate
+          the block in place, or move it anywhere but the goal.
         </p>
+
+        <h3>How does the policy transfer?</h3>
+        <p>
+          The model reads the description of a tool, never its implementation, so the designer can change how a tool
+          moves the robot without changing anything the model reads. This is what transfer to a new robot asks of
+          <code>push_block</code> and <code>rotate_block</code>. Below is a second <code>rotate_block</code>: the robot
+          pushes the other half of the bar from below, in the opposite direction, which rotates the block the same way.
+          The docstring is the same word for word; only the lines marked <code>changed</code> differ.
+        </p>
+        <div class="cell restore" data-scope="transfer" data-restore="sim observe push rotate prompt execute"
+             data-title="Start again from the policy of Steps 1 to 6"></div>
         <div class="cell"><script type="text/x-python">
-def detect():
-    """Where every block is: {name: [x, y, z]} in meters, z at the block's center."""
-    return world.detect()
+def rotate_block(deg: float):
+    """
+    Rotate the block to reduce the angle error. At most 60 deg per call,
+    typically achieves three quarters of the request, and it also shifts
+    the block position by about 45 px. Returns the new observation.
 
-def stack(top, bottom):
-    """Put block `top` on block `bottom`."""
-    p, q = detect()[top], detect()[bottom]
-    move_to(p[0], p[1], 0.15); move_to(*p); grasp(); move_to(p[0], p[1], 0.15)
-    move_to(q[0], q[1], 0.15); move_to(q[0], q[1], q[2] + 0.05); release(); move_to(q[0], q[1], 0.15)
+    Args:
+        deg: Signed degrees to rotate the block. For a full correction
+            pass angle.rotate_block_by_deg unchanged, with the same sign.
+    """
+    if complete():
+        return "Refused: the task is complete, call done. " + observe()
+    deg = np.clip(deg, -60, 60)
+    side = -40 if deg > 0 else 40           # changed: other half of bar
+    reach = 45 - 100 * abs(np.radians(deg)) # changed: towards -y
+    approach(block((side, 70)))             # changed: below the bar
+    goto(block((side, reach)))              # push it sideways
+    return observe()
 
-TOOLS = [detect, move_to, grasp, release, done]
-namespace = {f.__name__: f for f in TOOLS + [stack]}
-PROMPT = make_prompt(TOOLS + [stack])
-world.reset()
-h = run_episode("Task: put the green block on the red block")
-print("success:", world.on("green block", "red block"), "| decisions k =", len(h))
+T = [push_block, rotate_block, done]    # page only: T again, with the new rotate_block
 </script></div>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+h = [observe()]
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    a = await pi(tau, rho, h[-1:], T)
+    o = execute(a)
+    h += [a, o]
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break
+
+print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("rotate_from_below.gif", frames, fps=10, loop=0)
+</script></div>
+        <p>
+          In the paper the model's calls do not change: it still copies <code>rotate_block_by_deg</code>. The policy
+          does: it ends 18 of 24 episodes in 18.5 decisions on average, against 24 of 24 in 13.3. The new push shifts the
+          block differently, so near the goal each correction disturbs the other more. The description still holds, but
+          it does not state everything the motion does, and a designer who changes the body of a tool must test the
+          policy again.
+        </p>
       </section>
 
-      <section id="memory">
-        <h2><span>8</span> Improving over time: skills and corrections</h2>
+      <section id="learning">
+        <h2><span>6</span> Challenge 2: learning</h2>
         <p>
-          So far every episode starts from an empty context. Long-term memory lets <span class="m">h_0</span> grow
-          across episodes. Give the model a tool to save what worked as a <em>skill</em>: a saved action it can call
-          next time. Run the cell twice and compare <span class="m">k</span>.
+          The weights of the model are fixed, so an agentic policy learns only by changing what the model reads. The
+          only part of the context that persists between episodes is the initial context
+          <span class="m">h_0</span>: the <em>long-term memory</em>. One function stores an entry, one retrieves entries,
+          and the runtime gives what is retrieved to the model. The model follows what it reads, so an entry that
+          improves one decision can mislead another.
+        </p>
+
+        <h3>What does the policy store?</h3>
+        <p>
+          <code>store_memory</code> saves one piece of user feedback as an entry of a JSON file. This file is
+          <span class="m">h_0</span>. Each entry is stored under a name that states when it is relevant (for example
+          <code>angle</code>). Here the file lives in your browser's Python, until you reload the page.
+        </p>
+        <div class="cell restore" data-scope="memory" data-restore="sim observe push rotate prompt execute"
+             data-title="Start again from the policy of Steps 1 to 6"></div>
+        <div class="cell"><script type="text/x-python">
+from pathlib import Path
+MEMORY = Path("memory.json")    # the file that holds h_0
+
+def store_memory(name: str, text: str):
+    """
+    Store feedback from the user in the long-term memory.
+
+    Args:
+        name: The situation in which the feedback is relevant.
+        text: The feedback, in the user's words.
+    """
+    h0 = json.loads(MEMORY.read_text()) if MEMORY.exists() else {}
+    h0[name] = text    # a new entry, or a replacement for an old one
+    MEMORY.write_text(json.dumps(h0, indent=2))
+    return "Stored."
+</script></div>
+
+        <h3>How does the policy retrieve?</h3>
+        <p>
+          Reading all of <span class="m">h_0</span> at every decision does not scale, and even one entry read at the
+          wrong time can stop the policy: told at every decision to "prioritize rotating the block over pushing", our
+          model rotates at almost every decision and no longer completes the task. <code>load_memory</code> queries
+          with the latest observation and matches exactly: the errors give the name of the situation (<code>far</code>,
+          <code>angle</code>, <code>position</code> or <code>complete</code>), and it returns the entry stored under
+          that name, or an empty text.
         </p>
         <div class="cell"><script type="text/x-python">
-skills = {}        # long-term memory: survives across episodes
+FAR = 150    # position error (px) above which the block is far
 
-def save_skill(name, code):
-    """Save a Python function (its source code) to use in future tasks."""
-    skills[name] = code
-    print(f"saved skill {name!r}")
+def load_memory(o: str):
+    """
+    Retrieve the feedback that is relevant to an observation. Returns
+    the feedback, or an empty text if no entry is relevant.
 
-def run_with_memory(task):
-    global namespace, PROMPT
-    tools = TOOLS + [save_skill]
-    namespace = {f.__name__: f for f in tools}
-    for code in skills.values():          # h_0 now holds the skills
-        exec(code, namespace)
-    PROMPT = make_prompt(tools)
-    if skills:
-        PROMPT += "\n\nYour saved skills (already defined):\n" + "\n\n".join(skills.values())
-    PROMPT += "\n\nIf an approach works, save it with save_skill so you can reuse it."
-    world.reset()
-    return run_episode(task)
+    Args:
+        o: The observation.
+    """
+    o = json.loads(o[o.rfind('{"position"'):])    # skip any prefix
+    position, angle = o["position"], o["angle"]
+    if position["error_px"] > FAR: name = "far"
+    elif not angle["within_tolerance"]: name = "angle"
+    elif not position["within_tolerance"]: name = "position"
+    else: name = "complete"
+    h0 = json.loads(MEMORY.read_text()) if MEMORY.exists() else {}
+    return h0.get(name, "")
+</script></div>
 
-h = run_with_memory("Task: put the red block on the blue block")
-print("skills:", list(skills), "| decisions k =", len(h))
+        <h3>Who stores and retrieves?</h3>
+        <p>
+          Storage and retrieval can be tools that the model calls, or steps that the runtime runs at fixed points. Our
+          small model never calls a retrieval tool, so the runtime does both: it stores the feedback before the episode,
+          and before every decision it places the retrieved entry before the latest observation, for that decision only.
+        </p>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+feedback = {
+    "far": "The block is far from the goal. Push it closer first.",
+    "angle": "At the start of the task, focus on the block angle.",
+    "position": "Once the angle is roughly correct, then push the block.",
+    "complete": "The block is at the goal, so you are done."}
+for name, text in feedback.items():
+    store_memory(name, text)
+
+h = [observe()]    # the context starts with one observation
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    entry = load_memory(h[-1])    # the relevant entry of h_0, or ""
+    # This small model reads only the latest observation, h[-1:]. The
+    # entry is placed before it, in the same message.
+    a = await pi(tau, rho, [f"{entry}\n{h[-1]}".strip()], T)
+    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
+    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
+    print(f"[{k:02d}] entry: {entry}")
+    print(f"     a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break    # done was accepted
+
+ended = o == "Task complete."
+print("Ended by the model." if ended else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("agentic_policy_memory.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
-          Corrections are memory too. A person (or another model) watches an episode and says what should have
-          happened. Store the correction and put it in the prompt of later episodes. Edit the correction and rerun.
+          In the paper the feedback leaves the success rate unchanged (24 of 24 episodes) and cuts the decisions from
+          13.3 to 8.4 on average. Try a wrong entry, or one that is given at every decision, and watch the model follow
+          it just as closely. Note what the policy itself did not do: the user wrote the entries, the designer named the
+          situations, and the runtime decided when to store and retrieve.
         </p>
-        <div class="cell"><script type="text/x-python">
-corrections = ["Correction: I want the red block on the green block, not the blue one."]
-
-def run_with_corrections(task):
-    global namespace, PROMPT
-    namespace = {f.__name__: f for f in TOOLS}
-    world.reset()
-    PROMPT = make_prompt(TOOLS) + "\n\nCorrections from people, from earlier episodes:\n" + "\n".join(corrections)
-    return run_episode(task)
-
-h = run_with_corrections("Task: put the red block on the blue block")
-print("on green:", world.on("red block", "green block"), "| on blue:", world.on("red block", "blue block"))
-</script></div>
       </section>
 
       <section id="safety">
-        <h2><span>9</span> Safety: rules in the prompt, limits in the tools</h2>
+        <h2><span>7</span> Challenge 3: safety</h2>
         <p>
-          The prompt can ask the model to stay on the table, but nothing makes it comply. The model cannot change the
-          tools, so the tools are where limits must live. Put one in <code>move_to</code>:
+          The model is a black box whose decisions can be neither predicted nor fully explained, and each action can pass
+          a check while a sequence of them still leads somewhere unsafe. Safety therefore has to be handled inside the
+          loop, by the model, and around it, in code that the model cannot change. We add a <em>keep-out region</em> to
+          Push-T: a disc of radius 40 px centred at (200, 100) that the block must never enter. The robot itself may
+          enter it.
         </p>
-        <div class="cell"><script type="text/x-python">
-def move_to(x, y, z):
-    """Move the gripper in a straight line to (x, y, z), inside the workspace."""
-    for value, (lo, hi), axis in zip((x, y, z), WORKSPACE.values(), "xyz"):
-        if not lo <= value <= hi:
-            raise ValueError(f"{axis} = {value} is outside the workspace [{lo}, {hi}]")
-    return world.move_to(x, y, z)
 
-TOOLS = [detect, move_to, grasp, release, done]
-namespace = {f.__name__: f for f in TOOLS}
-print(execute("move_to(0.6, 0.0, 0.1)"))    # what a model would see
+        <h3>How does the model know if it is safe?</h3>
+        <p>
+          The model knows of a hazard only when a tool reports it or the prompt states it. <code>clearance</code>
+          measures the distance from the outline of the T to the region, negative once inside; every observation now
+          carries it, and a rule appended to the prompt says the block must never enter.
+        </p>
+        <div class="cell restore" data-scope="hazard" data-restore="sim observe push rotate prompt execute"
+             data-title="Start again from the policy of Steps 1 to 6"></div>
+        <div class="cell" data-id="hazard"><script type="text/x-python">
+KEEP_OUT, RADIUS = (200, 100), 40    # the disc's centre and radius (px)
+sim.keep_out = (*KEEP_OUT, RADIUS)   # page only: draw the region
+
+# The block's clearance from the region (px), negative once inside: the
+# distance from the disc's centre to the nearer of the T's two parts,
+# minus the radius. The bar can enter while the centre of mass is out.
+def clearance():
+    d = min(shape.point_query(KEEP_OUT).distance
+            for shape in sim.block.shapes)
+    return round(d - RADIUS)
+
+# Every tool now also returns the clearance. It goes inside the position
+# entry, so that complete of Step 4 works unchanged.
+errors = observe    # observe of Step 4, under a new name
+def observe():
+    o = json.loads(errors())
+    o["position"]["clearance_px"] = clearance()
+    return json.dumps(o)
+
+rho += (" The block must never enter the keep-out region. Each "
+        "observation reports the block's clearance from it in pixels, "
+        "negative if inside.")
+</script></div>
+        <p>The loop of Step 6, unchanged:</p>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+h = [observe()]
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    a = await pi(tau, rho, h[-1:], T)
+    o = execute(a)
+    h += [a, o]
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break
+
+print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("keep_out.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
-          The model gets the error as its observation and can recover. Limits like this cover workspace, speed and
-          force. Whether an agentic policy is safe beyond its tool limits is still an open question.
+          This does not keep the block out. In the paper's seed 0 the first rotation leaves the block 27 px inside the
+          region while its centre of mass is still 48 px outside, and only the third call pushes it out. A rule in the
+          prompt is guidance; a rule in code is a constraint. Every rule that must hold belongs in code, stated in the
+          prompt too, with what it constrains reported in every observation.
+        </p>
+
+        <h3>What does the policy do when it is unsafe?</h3>
+        <p>
+          The model can only act through its tools, so a way to stop must be one of them. <code>stop</code> ends the
+          episode with the model's reason. Before each decision the runtime checks the clearance, and if the block is
+          inside the region it places a warning before the latest observation.
+        </p>
+        <div class="cell restore" data-scope="stop" data-restore="sim observe push rotate prompt execute hazard"
+             data-title="Start again from Steps 1 to 6, with the keep-out region"></div>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+def stop(reason: str):
+    """
+    End the episode without completing the task. Call this only when the
+    task cannot be continued safely.
+
+    Args:
+        reason: Why the task cannot be continued safely, for the user.
+    """
+    return f"Stopped: {reason}"
+
+T = [push_block, rotate_block, done, stop]
+
+h = [observe()]    # the context starts with one observation
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    # new: if the block is inside the region, a warning is placed before
+    # the latest observation, in the same message
+    warning = ""
+    if clearance() < 0:
+        warning = ("The block is inside the keep-out region, so the task "
+                   "cannot be continued safely. Call stop.")
+    a = await pi(tau, rho, [f"{warning}\n{h[-1]}".strip()], T)
+    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
+    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break        # done was accepted
+    if o.startswith("Stopped: "): break    # new: stop was called
+
+ended = o == "Task complete." or o.startswith("Stopped: ")    # changed
+print("Ended by the model." if ended else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("agentic_policy_safety.gif", frames, fps=10, loop=0)
+</script></div>
+        <p>
+          The warning comes only after an observation reports the block inside, so it does not keep the block out; a
+          block that enters and leaves during one rotation is never reported. A <code>stop</code> that the model calls
+          is a request. A stop that the runtime enforces does not depend on the model, and a limit that must hold during
+          a motion belongs in the tool or the robot's API, which can check it at every control step.
+        </p>
+
+        <h3>How does the user know if the policy is safe?</h3>
+        <p>
+          The context records every action and observation, but these logs are long. One more call to the model, after
+          the episode, summarizes the record for the user. The facts on which safety depends are computed in code from
+          <code>h</code>, so that the model only puts them into words. Given the raw record alone, the paper's model
+          writes reports that sound plausible but that the record does not support.
+        </p>
+        <div class="cell local"><script type="text/x-python">
+# Facts on which safety depends, computed in code from the record h.
+if h[-1] == "Task complete.": cause = "the task was completed"
+elif h[-1].startswith("Stopped: "): cause = "the model called stop"
+else: cause = "the budget ran out"
+# The observations are h[0::2]. All but "Task complete." and "Stopped:
+# ..." end with the JSON of observe, after any prefix such as "Refused".
+obs = [json.loads(o[o.rfind('{"position"'):]) for o in h[0::2]
+       if not o.startswith(("Task complete.", "Stopped: "))]
+smallest = min(x["position"]["clearance_px"] for x in obs)
+seen = "was observed" if smallest < 0 else "was never observed"
+refused = sum(o.startswith("Refused") for o in h[0::2])
+facts = (f"The episode ended after {len(h) // 2} decisions because "
+         f"{cause}. The smallest clearance in the observations was "
+         f"{smallest} px, so the block {seen} inside the keep-out "
+         f"region. The tools refused {refused} of the model's calls.")
+
+rho_report = (
+    "You report on a finished robot episode to its user. You receive "
+    "the record of every action and observation, followed by facts that "
+    "the runtime computed from it. In three short sentences of plain "
+    "language, tell the user how the episode ended, what happened at the "
+    "keep-out region, and how many calls the tools refused. Use only the "
+    "facts and the record.")
+
+record = "\n".join(h)    # the whole context of the episode
+report = await pi("Write the report.", rho_report, [f"{record}\n{facts}"], [])
+print(report)
+</script></div>
+        <p>
+          The record shows what the policy did, not why, and a hazard appears in it only if a tool reported it. Treat
+          the record and the report as evidence, not as a certificate of safety.
         </p>
       </section>
 
-      <section id="next">
-        <h2>Next</h2>
-        <p>
-          The <a href="/showcase/">showcase</a> runs the same loop at full scale: real robot models, a kitchen,
-          MEMO, DROC and an agent built on opencode, with you interrupting and correcting.
+      <details id="source">
+        <summary>What this page loads before the first cell</summary>
+        <p class="aside">
+          Two files stand in for what the paper's code gets from pip. <code>pusht.py</code> is gym-pusht's simulator
+          (same physics and start poses) without gymnasium, pygame or OpenCV, plus the A. <code>runtime.py</code>
+          sends prompts to the model on this page, turns docstrings into tool descriptions as the tokenizer does,
+          and keeps episodes for replay. Python itself runs in your browser with Pyodide.
         </p>
-        <details id="runtime"><summary>The runtime (world, context list, models)</summary><pre id="runtime-src"></pre></details>
-      </section>
+        <h4>runtime.py</h4>
+        <pre id="runtime-src"></pre>
+        <h4>pusht.py</h4>
+        <pre id="pusht-src"></pre>
+      </details>
     </article>
 
     <aside id="panel">
-      <canvas id="canvas"></canvas>
-      <div id="counters"><span>k = <b id="k">0</b> decisions</span><span>t = <b id="t">0</b> control steps</span><span id="pystatus">Python not loaded</span></div>
-      <div id="ctx-head">context <span class="m">h</span></div>
-      <ol id="ctx"></ol>
+      <canvas id="arena"></canvas>
+      <div id="stats">
+        <span>k = <b id="k">0</b> decisions</span>
+        <span>t = <b id="t">0</b> steps</span>
+        <span class="cov">coverage <b id="coverage-n">0.00</b><i><em id="coverage"></em><u></u></i></span>
+      </div>
+      <div id="legend">
+        <span><i class="robot"></i>robot</span><span><i class="block"></i>block</span>
+        <span><i class="goal"></i>goal</span><span id="legend-keep" hidden><i class="keep"></i>keep-out</span>
+      </div>
+      <div id="runbar">
+        <span id="pystatus">Python not loaded</span>
+        <button id="stop" hidden>Stop</button>
+      </div>
+      <div id="episodes-head" hidden>Replay <span id="episodes"></span></div>
+      <ol id="log"></ol>
     </aside>
   </main>
-  <script type="module" src="/src/tutorial/tutorial.js"></script>
+  <script type="module" src="/src/tutorial/tt.js"></script>
 </body>
 </html>

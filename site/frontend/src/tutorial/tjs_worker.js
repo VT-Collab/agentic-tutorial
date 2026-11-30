@@ -1,0 +1,79 @@
+// Transformers.js (ONNX on WebGPU or the CPU), in its own worker so generation never blocks the page.
+import { TRANSFORMERS } from "./models_config.js";
+
+let T = null;
+let tok = null;
+let model = null;
+let stopper = null;
+let template;          // Qwen3's chat template; some exports keep it in chat_template.jinja, not the tokenizer config
+let TopKTopP = null;
+
+// transformers' top_k then top_p filter (Transformers.js 4.3.2 defines TopPLogitsWarper but never applies it)
+function topKTopP(T) {
+  return class extends T.LogitsProcessor {
+    constructor(top_k, top_p) { super(); this.top_k = top_k; this.top_p = top_p; }
+    _call(input_ids, logits) {
+      const V = logits.dims.at(-1), data = logits.data;
+      for (let row = 0; row < data.length / V; row++) {
+        const x = data.subarray(row * V, (row + 1) * V);
+        const k = this.top_k > 0 ? Math.min(this.top_k, V) : V;
+        const best = [];                                     // indices of the k largest, descending
+        for (let i = 0; i < V; i++) {
+          if (best.length === k && x[i] <= x[best[k - 1]]) continue;
+          let j = best.length === k ? k - 1 : best.length;
+          while (j > 0 && x[best[j - 1]] < x[i]) { best[j] = best[j - 1]; j--; }
+          best[j] = i;
+        }
+        let keep = best;
+        if (this.top_p < 1) {
+          const m = x[keep[0]];
+          const p = keep.map((i) => Math.exp(x[i] - m));
+          const z = p.reduce((a, b) => a + b, 0);
+          let cum = 0, n = 0;
+          while (n < keep.length && cum < this.top_p) cum += p[n++] / z;    // keep until the mass reaches top_p
+          keep = keep.slice(0, Math.max(1, n));
+        }
+        const kept = new Set(keep);
+        for (let i = 0; i < V; i++) if (!kept.has(i)) x[i] = -Infinity;
+      }
+      return logits;
+    }
+  };
+}
+
+self.onmessage = async ({ data: m }) => {
+  try {
+    if (m.type === "load") {
+      T = T || (await import(/* @vite-ignore */ TRANSFORMERS));
+      TopKTopP = topKTopP(T);
+      const progress_callback = (p) => postMessage({ type: "progress", p });
+      tok = await T.AutoTokenizer.from_pretrained(m.repo, { revision: m.revision, progress_callback });
+      model = await T.AutoModelForCausalLM.from_pretrained(m.repo, { revision: m.revision, dtype: m.dtype, device: m.device, progress_callback });
+      if (!tok.chat_template) {
+        const r = await fetch(`https://huggingface.co/${m.repo}/resolve/${m.revision}/chat_template.jinja`);
+        if (!r.ok) throw new Error(`no chat template in ${m.repo} (${r.status})`);
+        template = await r.text();
+      }
+      stopper = new T.InterruptableStoppingCriteria();
+      postMessage({ type: "loaded" });
+    } else if (m.type === "generate") {
+      if (m.seed != null) T.random.seed(m.seed);          // in place of torch.manual_seed: the sampling restarts
+      const inputs = tok.apply_chat_template(m.messages, {
+        add_generation_prompt: true, return_dict: true, enable_thinking: m.enable_thinking ?? false, ...(template && { chat_template: template }),
+      });
+      stopper.reset();
+      const out = await model.generate({
+        ...inputs, max_new_tokens: m.max_tokens, do_sample: true, temperature: m.temperature, top_k: m.top_k,
+        logits_processor: [new TopKTopP(m.top_k, m.top_p ?? 1)],
+        stopping_criteria: stopper,
+      });
+      const n = inputs.input_ids.dims[1];
+      const text = tok.batch_decode(out.slice(null, [n, null]), { skip_special_tokens: true })[0];
+      postMessage({ type: "reply", id: m.id, text });
+    } else if (m.type === "interrupt") {
+      stopper?.interrupt();
+    }
+  } catch (err) {
+    postMessage({ type: "error", id: m.id, error: String(err?.message || err) });
+  }
+};

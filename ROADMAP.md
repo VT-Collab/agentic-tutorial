@@ -34,16 +34,139 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## Branch ex-arc (2026-11-30): no ARC, models from the visitor's browser
+The server holds no keys and calls no model. Every model request goes over the session's WebSocket to the page,
+which runs it and streams back OpenAI-format chunks. Providers, all in the browser:
+Qwen3-4B on WebGPU (WebLLM), "Sign in with OpenRouter" (OAuth PKCE; CORS ok; billed to the visitor; free models
+too), and the visitor's local Ollama (cloud models after `ollama signin`; needs OLLAMA_ORIGINS for a deployed origin).
+ollama.com itself can't be used from a page: no OAuth for third-party sites, and its API refuses CORS preflights.
+- [x] Backend: BrowserLLM + bridge (llm/bridge.py; worker <-> WS), llm_request/llm_chunk/llm_done/llm_error/llm_cancel
+- [x] opencode proxy over the bridge (passthrough, tools included; merges chunks for stream: false); MEMO-agentic
+      refuses models without tool calls (WebLLM)
+- [x] models.js: stream() for webllm / openrouter / ollama; OpenRouter PKCE sign-in (key in localStorage); Ollama
+      models + capabilities; chat() takes remote models too (tutorial and MuJoCo path)
+- [x] Showcase UI: model groups (No model / GPU / OpenRouter / Your Ollama), sign in/out, "Use local Ollama",
+      "Other OpenRouter model…"; start sends vision/tools; answers llm_request, aborts on llm_cancel
+- [x] Removed llm_relay.py, ARC sbatch, relay services, LLM_* env, openai dependency
+- [x] Tests: backend 58 pass (test_bridge.py: bridge, errors, stop -> cancel, proxy tool-call merge, WS episode
+      with the test as the page). Browser: mock Done; Qwen3-4B WebGPU TrajGen ran (picked up, didn't place);
+      Ollama qwen3:8b TrajGen ran; MEMO-agentic made a real tool call through the proxy, then answered in prose
+- [ ] Ben: try Sign in with OpenRouter (couldn't test headless without your account), then one episode each with
+      gpt-oss-120b, DeepSeek-V4.1-Flash (vision) and a free model
+- [ ] Static hosting (GitHub Pages) for tutorial + MuJoCo showcase: OpenRouter works there as is; add coi-serviceworker
+- Dev: `docker compose up --remove-orphans` drops the old llm-relay container; ARC lines in site/.env can go
+
 ## Phases
 
 ### Site structure (2026-11-13)
 - [x] `/` home (two cards + loop diagram), `/showcase` (the playground), `/tutorial` (notebook). Vite multi-page.
-- [x] Tutorial: cells run Python in the browser (Pyodide 0.26.4 from jsDelivr, in a worker); toy table world
-      (`site/frontend/src/tutorial/nano.py`); chapters follow the paper (tools, Exec, context, prompt, model, loop,
-      grounding, skills, corrections, safety). Offline `scripted_model` or real models via `/api/tutorial/chat`
-      (key stays on the server, 60 calls / 10 min per client). Tested headless: scripted and gpt-oss both solve it.
+- [x] `/tutorial` (2026-11-16, replaced the earlier toy-table notebook and its `/api/tutorial` ARC endpoint): the
+      paper's section 4 Push-T example, built step by step. Runs entirely in the visitor's browser; no backend.
+      Pyodide 314.0.7 in a module worker (Chrome 157 rejects importScripts of 314's classic loader) + pymunk 7.3.1 wheel
+      from PyPI + `src/tutorial/pusht.py` (gym-pusht 0.1.8 port: same physics and seeded start poses; matches real
+      gym-pusht step for step). Setup, simulator, motion and model plumbing live in `runtime.py`; learners fill in
+      observe(), a skill guard, a tool description and the loop (the Colab notebook's), with checks, hints, answers
+      and a harness checklist. MAX_TURNS 40.
+- [x] /tutorial rewritten (2026-11-18) to follow the paper (sections 1-3, paper's Steps 1-7 and its code from
+      `Code/paper_example_local.py`: pi(tau, rho, h, tools), docstring tools, T, execute, h). No exercises; setup
+      cells folded; running a cell runs unrun cells above it. `runtime.py` = browser plumbing only (generate,
+      tool_schema like transformers' get_json_schema, show_episode, stand-in). Section 4 "Your turn: Push-A":
+      `PushTEnv(shape="A")`; reader writes the harness; folded worked solution. Checked: done's description
+      matches the paper byte for byte; first action and context match the paper's examples; stand-in solves T
+      (0.91) and A with the worked solution (0.91). Test: `python3 tests/tutorial/page_cells.py > c.py`, then
+      `node tutorial/run_tut.mjs c.py` from site/frontend/tests (node:22).
+      BUDGET = 40 (paper: 25). Coverage now merges the block's pieces (the A's overlap).
+- [x] Models (`src/tutorial/models_config.js`): Qwen3-4B via WebLLM 0.2.87 (WebGPU, 2.3 GB); LittleLamb-0.3B
+      (ONNX export, pinned commit) via Transformers.js 4.3.2 on WebGPU (330 MB) or CPU (380 MB, ~12 s per decision,
+      single-threaded); stand-in without a model. Prompts use Qwen3's chat template (same for both). Downloads retry.
+- [x] Matches `NanoAgenticPolicy.ipynb`: replaying its 18 tool calls gives the same 452 frames; arena drawn like
+      gym-pusht's renderer (colors, outline, cross); animations 4-6x the GIF's 10 fps.
+- [x] /tutorial synced to manuscript v12 (2026-11-30): Steps 1-6 are the paper's code (scripted policy dropped);
+      runtime.py shims gymnasium/gym_pusht/imageio so those lines run as printed; deviations: async pi + await,
+      MODEL from the menu, a reset line atop each loop, Step 6 split into execute + loop. Sections 5-7 = the
+      paper's challenge code (structured tool, rotate from below, memory, keep-out + stop + report). Each section
+      starts with a read-only "restore" cell (re-runs the paper's Steps 2, 4, 5, 6a); running a cell only runs
+      unrun cells of its own section plus base definitions. Stand-in passes every cell (page_cells.py + run_tut.mjs,
+      node 18 works). Backup of the old page: claude_work/tutorial_backup_2026-11-30/
+- [x] (fixed: fp32) LittleLamb q4f16 (WebGPU) often writes two tool calls per reply -> execute's JSON parse fails; the q8 CPU build
+      solved seed 0 (20 decisions, 0.95). Consider fp16 on WebGPU to match the paper's fp32 model
+- [x] 2026-11-30 follow-up (fp32, seeding, verify paper)
+  - [x] LittleLamb fp32 ONNX (model.onnx, 1.5 GB) on GPU and CPU
+  - [x] Transformers.js 4.3.2 ignores top_p (TopPLogitsWarper unused): own top-k/top-p processor in tjs_worker
+  - [x] Seeded sampling: runtime.manual_seed(SEED) (Step 3, and atop each loop) -> random.seed in the worker,
+        seed on WebLLM's first request. Reproducible on the page (checked), but not the paper's torch stream
+  - [x] Every page section run with fp32 LittleLamb on WebGPU: all end with done (stop: 2 decisions, -27 px)
+  - [x] Paper's Python code, pinned versions, in docker (claude_work/paper_check/, results_gpu.md): reproduces
+  - [x] Re-render seed-0 figures from the fp32 seeded page
+  - [x] Run all (skips Your turn; CPU models confirm first, ~60 decisions x 5.3 s measured) and Run section buttons
+  - [x] Seed-0 start pose + legend before anything runs; log shows name(arg=...) and tags refused/error
+  - [x] Edits kept in localStorage per cell (key includes a hash of the original), Reset all edits
+  - [x] Download script (src/tutorial/script.js): page cells minus Your turn, async/await removed, model via
+        transformers. tests/tutorial/export.mjs prints it; ran in the paper-check image: all sections end with the
+        model, the base episode equals the paper's seed-0 run call for call
+  - 8-bit CPU model tried and dropped: 4.3 s vs 5.3 s per decision, and it fails seed 0
+  - Laptop limit: one LittleLamb at a time on the GPU. 4 docker runs + the browser model froze the laptop
+- [x] Paper figures in claude_work/paper_figures/ (pusht_seed0: SVG+PNG from a LittleLamb-CPU run; showcase: PNGs)
+- [x] (manuscript v12 is fine; gym-pusht 0.1.8 pins pymunk<7) Paper/notebook fixes spotted while porting: the paper's `observe()` is missing two closing parens; `push_block`
+      relies on pymunk 6 (`segment_query` misses return alpha 1.0; pymunk 7 returns None)
+- [ ] Colab link (`COLAB_URL` in `src/tutorial/tt.js`)
+- [ ] CPU speed: COOP/COEP headers would let the WASM backend use threads
+- [ ] LittleLamb ONNX is a third-party export; convert and host under VT-Collab if it should stay
 - [ ] Advisor review of tutorial wording vs the paper; the paper's example boxes can reuse these cells
 - [ ] Self-host Pyodide instead of jsDelivr if the site must work without third-party CDNs
+
+### Browser showcase (started 2026-11-16): no server
+Goal: the showcase runs entirely in the visitor's browser, so the site can be static (GitHub Pages) with no VPS.
+(a) MuJoCo instead of PyBullet, (b) MEMO-agentic as our own agent loop with opencode's tools, (c) evaluate Qwen3-4B.
+
+Design
+- One worker per visitor: Pyodide (Python 3.14) + MuJoCo WASM (`@mujoco/mujoco` 3.17.0, official). Python calls
+  MuJoCo synchronously through `js`. The existing policies, memory, sandbox and agent tools move over nearly as-is;
+  the PyBullet `World` is replaced by a MuJoCo `World` with the same public API.
+- Robots from MuJoCo Menagerie, pinned commit 370c43965323: franka_emika_panda, kuka_iiwa_14, ufactory_xarm7
+  (replaces xArm6), agilex_piper, i2rt_yam, unitree_g1, stanford_tidybot (replaces mobile Panda). Bimanual = two
+  instances. Check each robot's license and keep it next to its files.
+- Model calls become `await` (the browser can't block); the human channel (review windows, corrections) too.
+- Same message protocol as today (scene/frame/log/status/...), over postMessage instead of a WebSocket, so the
+  showcase UI and viewer change little.
+- Interrupts need SharedArrayBuffer -> cross-origin isolation (COOP/COEP). GitHub Pages can't set headers; use a
+  service worker shim (coi-serviceworker) or Cloudflare Pages. Also enables MuJoCo MT and threaded ORT on CPU.
+
+Phase 1, vertical slice (Panda + three cubes, one method, browser models)
+- [x] Vendor Menagerie Panda (+ license) into the frontend's static files: `site/frontend/scripts/vendor_menagerie.py`
+      (decimates to binary STL, keeps mesh names; 36.6 MB -> 2.6 MB) -> `site/frontend/public/mujoco/franka_emika_panda/`
+- [x] MuJoCo WASM 3.17.0 + Pyodide 314.0.7 in Node: `site/frontend/tests/run_py.mjs <script.py>` (npm install there;
+      run in node:22). Tests: `pick_place.py` (cube tower + checkpoint), `sort_scene.py` (bowls).
+- [x] `site/frontend/src/mj/sim_host.js`: compile, step, DLS IK (<1 ms), contacts, grasp welds, save/load, render
+      geoms + poses. Tested: pick and lift a cube with the Panda, restore a checkpoint.
+      Binding quirks: enums need `.value`; `new DoubleBuffer(n)`, `.GetView()`; robots attach with MJCF
+      `<model>` + `<attach prefix>` (no getDefault for mjs_addSite); Menagerie meshes are named after their files.
+      gravcomp=1 on robot bodies (else ~7 mm sag): targets within 0.2 mm. Weld eq_data stride is 12 in 3.17, not 11.
+- [x] MuJoCo World (`site/frontend/src/mj/py/app/sim/world.py`): same API as the PyBullet one; robot API, scenes,
+      tasks, sandbox copied with two small patches. Scripted pick-and-place: cube tower, block and cylinder into
+      bowls; relations from contacts; checkpoints. ~23x real time in Pyodide. Grasp: weld once both fingers touch,
+      then hold at the object's width (squeezing into a welded object wedges it on the finger).
+- [x] Methods async (`py/app/policies`): model calls and the human channel (`human.py`) await; scripted, TrajGen,
+      MEMO, DROC pass with the mock model through `py/app/session.py` (`tests/methods_mock.py`). DROC's colors via
+      `World.rgba`. Model client: `BrowserLLM` (the page's models, 8192-token context) + MockLLM.
+- [x] Browser: `src/mj/worker.js` (MuJoCo + Pyodide, robot files from `public/mujoco/*/SOURCE.json`, Python
+      sources bundled by Vite); `/showcase/?engine=mujoco` uses it (main.js transport switch; models via
+      `src/tutorial/models.js`). Viewer draws MuJoCo geoms (inline mesh arrays, flat pose arrays).
+      Dev server sends COOP/COEP (vite.config.js): shared memory for stop/interrupt flags and real-time pacing
+      (Atomics.wait in the worker). Tested headless: loads in ~5 s, mock episodes run at real-time speed.
+      Vendoring fix: merge OBJ vertices before decimating (else simplification shreds the meshes).
+- [ ] (c) Qwen3-4B on the showcase tasks. PAUSED 2026-11-16 to reevaluate; don't resume without deciding first.
+      Driver: `claude_work/qwen_eval/eval.mjs MODEL` (headless Chromium with WebGPU on CDP :9334). Mock: 5/6.
+      Partial Qwen3-4B result (1 of 6 episodes, logs in claude_work/qwen_eval/logs/):
+      TrajGen, cubes: failed. Waypoints all repeat the start pose; never used the detected positions.
+      MEMO, cubes (stopped mid-run): plausible code, wrong grasp height (closes 10 cm above the cube); then
+      repeats PLACE with nothing held, auto-approved each time. DROC and the bowl task not run.
+      Open questions: is 4B enough for the showcase methods at all? Thinking on (needs more context/memory)?
+      A bigger in-browser model? Or the hybrid (browser models only for the tutorial)?
+Phase 2: MEMO-agentic as an in-browser agent loop with opencode's tools (file read/write/edit/list/glob/grep,
+  todowrite, robot tools), files in a per-session in-memory folder; DROC
+Phase 3: the other robots, bimanual, the sort scene, the kitchen (MjSpec, articulated units, YCB meshes)
+Phase 4: showcase UI on the worker, cross-origin isolation, static build, retire the backend for the showcase
 
 ### 1. Local skeleton (this commit)
 - [x] Plan
@@ -97,8 +220,6 @@ Notes
 - [x] Sandbox hardening (2026-11-13): model code is AST-checked before exec (no `_` attributes, no dunder names,
       no file/ctypes/format attributes), numpy is a numeric-only stand-in, builtins whitelisted. Regression tests
       in `site/backend/tests/test_sandbox.py`. Earlier version leaked the key via a dunder walk; fixed.
-- [x] Tutorial endpoint: rate limit keyed on the proxy-appended client address (not the forgeable first
-      X-Forwarded-For entry), plus a site-wide daily cap. Tutorial Python runs in the visitor's browser only.
 - [ ] Optional next layer: run model code in a separate process (seccomp, no fds) that talks to the sim over a pipe
 - [x] Skillbook retrieval without MiniLM: `app/memory.py`, action/context word lists, MEMO's 0.75/0.25 weights
 - [x] MEMO follows `nesy-tutorial/related/memo/main.py`: phases 1-4, prompts ported (`prompts/memo_*.md`),
@@ -149,7 +270,7 @@ Notes
 - [x] Vision: `LLM_VISION_MODELS` get a CPU-rendered front view (640x480 PNG) on every request; shown in the log
 - [x] ARC key goes in `site/.env` (gitignored)
 - [x] Relay fix (2026-11-14): ARC started gzipping responses; the relay now decodes them. Dev relay mounts the source.
-- [ ] Public site: ARC terms forbid sharing keys. Ask ARC (help ticket) whether a project/service key may back a
+- [ ] (moot on ex-arc: no keys on the server) Public site: ARC terms forbid sharing keys. Ask ARC (help ticket) whether a project/service key may back a
       public demo, and what rate limits apply. Until then the public site runs mock only or a per-visitor key.
 - [x] Key isolation: only the `llm-relay` container holds the ARC key (dev and prod). The backend, which runs
       model-written code, has just RELAY_TOKEN. (Replaced the litellm gateway, whose master key the backend held.)

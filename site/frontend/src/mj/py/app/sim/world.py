@@ -1,0 +1,556 @@
+"""MuJoCo world for the browser showcase: robots at a table with scene objects.
+
+Same API as the PyBullet world it replaces (site/backend/app/sim/world.py), so the robot API, methods and
+agent tools run unchanged. Tight loops (stepping, IK, contacts) run in sim_host.js next to MuJoCo; this
+file keeps the logic. It calls `publish(msg)` with scene/frame messages and `on_step()` while running.
+"""
+
+from __future__ import annotations
+
+import math
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from typing import Callable
+
+import numpy as np
+from pyodide.ffi import to_js
+
+from .embodiments import EMBODIMENTS, Arm, Embodiment
+from .scenes import SCENES
+
+ROBOTS = "/mujoco"              # robot files in Pyodide's file system; the loader copies them there
+FRAME_HZ = 30
+MAX_QDOT = 2.4                  # rad/s: joint targets are rate-limited so an IK branch flip can't swing the arm
+TABLE_BACK, TABLE_HALF_Y, TABLE_T = 0.6, 0.5, 0.04
+WOOD, TILE = "0.62 0.52 0.40 1", "0.86 0.85 0.83 1"
+
+
+def J(x):
+    return to_js(x)
+
+
+@dataclass
+class ArmState:
+    spec: Arm
+    joints: list                 # host joint records
+    qadr: list[int]
+    acts: list[int]
+    grip_act: int
+    site: int
+    hand: int
+    fingers: set[int]
+    base_xy: np.ndarray
+    home: list[float] = field(default_factory=list)
+    finger_qadr: list[int] = field(default_factory=list)
+    finger_frac: float = 0.0     # 0 open, 1 closed
+    attached: tuple | None = None   # (object name, weld name)
+    close_dir: tuple = (0.0, 1.0, 0.0)
+    cmd: list | None = None      # current joint targets
+
+
+class World:
+    def __init__(self, embodiment: str = "panda", scene: str = "cubes",
+                 publish: Callable[[dict], None] | None = None, on_step: Callable[[], None] | None = None,
+                 realtime: bool = True, speed: float = 1.0, host=None):
+        import js
+        self.h = host if host is not None else js.simHost
+        self.emb: Embodiment = EMBODIMENTS[embodiment]
+        self.scene_name = scene
+        self.publish = publish or (lambda msg: None)
+        self.on_step = on_step or (lambda: None)
+        self.speed = speed
+        spec = SCENES[scene]
+        self.kind = spec.get("kind", "tabletop")
+        self.base_pose = [0.0, 0.0, 0.0]
+        self.objects: dict[str, int] = {}        # name -> body id
+        self.static: set[str] = set()
+        self.kinds: dict[str, str] = {}
+        self.dims: dict[str, list[float]] = {}
+        self.units: dict[str, dict] = {}
+        self.grasp_local: dict[str, list] = {}
+        self.arms: dict[str, ArmState] = {}
+        self.steps = 0
+        self._build()
+
+    # --- construction -----------------------------------------------------------------------------
+    def _build(self) -> None:
+        h = self.h
+        for i, r in enumerate(self.emb.robots):
+            h.addFile(f"robot{i}.xml", self._robot_xml(i).encode())
+        h.addFile("scene.xml", self._scene_xml().encode())
+        info = h.compile("scene.xml")
+        self.hz = round(1 / info.timestep)
+        self._frame_every = max(1, round(self.hz / FRAME_HZ))
+        for o in self._scene_objects:
+            self.objects[o["name"]] = h.id("body", o["name"])
+        self.objects["table"] = h.id("body", "table")
+        self.kinds["table"], self.dims["table"] = "surface", self._table_dims
+        self.static.add("table")
+        for a in self.emb.arms:
+            self.arms[a.name] = self._make_arm(a)
+        for arm in self.arms.values():
+            h.setQ(J(arm.qadr), J(arm.home))
+            self._drive(arm, arm.home)
+        self._settle(int(0.3 * self.hz))
+        geoms = h.sceneGeoms()
+        self._geoms = geoms
+        self._geom_ids = J([g.id for g in geoms])
+
+    def _robot_xml(self, i: int) -> str:
+        """The robot file with gravity compensation (like a real arm's controller) and a tool-point site."""
+        r = self.emb.robots[i]
+        root = ET.parse(f"{ROBOTS}/{r.dir}/{r.xml}").getroot()
+        comp = root.find("compiler")
+        if comp is not None and comp.get("meshdir"):
+            comp.set("meshdir", f"robots/{r.dir}/{comp.get('meshdir')}")
+        for b in root.iter("body"):
+            b.set("gravcomp", "1")
+            for a in self.emb.arms:
+                if a.robot == i and b.get("name") == a.hand:
+                    ET.SubElement(b, "site", name=f"tcp_{a.name}", pos=" ".join(map(str, a.tcp)), size="0.005")
+        return ET.tostring(root, encoding="unicode")
+
+    def _scene_xml(self) -> str:
+        e = self.emb
+        front = e.table_front
+        hx, hy, ht = (TABLE_BACK - front) / 2, TABLE_HALF_Y, TABLE_T / 2
+        leg_h = -e.floor_z - TABLE_T
+        self._table_dims = [2 * hx, 2 * hy, TABLE_T]
+        legs = "".join(f'<geom type="box" size="0.025 0.025 {leg_h / 2}" pos="{sx * (hx - 0.05)} {sy * (hy - 0.05)} {-ht - leg_h / 2}" rgba="{WOOD}" contype="0" conaffinity="0"/>'
+                       for sx in (-1, 1) for sy in (-1, 1))
+        robots = "".join(f'<model name="robot{i}" file="robot{i}.xml"/>' for i in range(len(e.robots)))
+        attach = "".join(f'<frame pos="{" ".join(map(str, r.pos))}" euler="{" ".join(map(str, r.rpy))}">'
+                         f'<attach model="robot{i}" body="{r.root}" prefix="{r.prefix}"/></frame>' for i, r in enumerate(e.robots))
+        self._scene_objects = [dict(o) for o in SCENES[self.scene_name]["objects"]]
+        objects = "".join(self._object_xml(o) for o in self._scene_objects)
+        welds = "".join(f'<weld name="hold/{a.name}/{o["name"]}" body1="{e.robots[a.robot].prefix}{a.hand}" body2="{o["name"]}" active="false"/>'
+                        for a in e.arms for o in self._scene_objects if not o.get("static"))
+        return f"""<mujoco model="{self.scene_name}">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <asset>{robots}</asset>
+  <worldbody>
+    <light pos="0.3 -0.5 2.5" dir="-0.1 0.2 -1" directional="true"/>
+    <geom name="floor" type="plane" size="3 3 0.1" pos="0 0 {e.floor_z}" rgba="{TILE}"/>
+    <body name="table" pos="{front + hx} 0 {-ht}">
+      <geom name="table" type="box" size="{hx} {hy} {ht}" rgba="{WOOD}" friction="0.8 0.005 0.0001"/>{legs}
+    </body>
+    {attach}
+    {objects}
+  </worldbody>
+  <equality>{welds}</equality>
+</mujoco>"""
+
+    def _object_xml(self, o: dict) -> str:
+        x, y, z = o["pos"]
+        x, y = x + self.emb.scene_offset[0], y + self.emb.scene_offset[1]
+        rgba = " ".join(map(str, o.get("rgba", [0.7, 0.7, 0.7, 1])))
+        name, mass = o["name"], o.get("mass", 0.1)
+        grip = 'friction="1.0 0.005 0.0001" condim="4"'
+        if o["shape"] == "box":
+            sx, sy, sz = [s / 2 for s in o["size"]]
+            self.dims[name], self.kinds[name] = list(o["size"]), o.get("kind", "object")
+            return (f'<body name="{name}" pos="{x} {y} {z + sz}"><freejoint/>'
+                    f'<geom name="{name}" type="box" size="{sx} {sy} {sz}" rgba="{rgba}" mass="{mass}" {grip}/></body>')
+        if o["shape"] == "cylinder":
+            r, hgt = o["radius"], o["height"]
+            self.dims[name], self.kinds[name] = [2 * r, 2 * r, hgt], o.get("kind", "object")
+            return (f'<body name="{name}" pos="{x} {y} {z + hgt / 2}"><freejoint/>'
+                    f'<geom name="{name}" type="cylinder" size="{r} {hgt / 2}" rgba="{rgba}" mass="{mass}" {grip}/></body>')
+        if o["shape"] == "sphere":
+            r = o["radius"]
+            self.dims[name], self.kinds[name] = [2 * r] * 3, o.get("kind", "object")
+            return (f'<body name="{name}" pos="{x} {y} {z + r}"><freejoint/>'
+                    f'<geom name="{name}" type="sphere" size="{r}" rgba="{rgba}" mass="{mass}" {grip}/></body>')
+        if o["shape"] == "bowl":          # static open container: a thin disk and a ring of walls
+            r, hgt, n, t = o["radius"], o["height"], 24, 0.006
+            self.dims[name], self.kinds[name] = [2 * r, 2 * r, hgt], "container"
+            self.static.add(name)
+            half = r * math.tan(math.pi / n) + t / 2
+            walls = "".join(f'<geom type="box" size="{t / 2} {half} {hgt / 2}" pos="{r * math.cos(a)} {r * math.sin(a)} {hgt / 2}" '
+                            f'euler="0 0 {a}" rgba="{rgba}"/>' for a in (2 * math.pi * i / n for i in range(n)))
+            return (f'<body name="{name}" pos="{x} {y} {z}"><geom name="{name}" type="cylinder" size="{r} {t / 2}" '
+                    f'pos="0 0 {t / 2}" rgba="{rgba}"/>{walls}</body>')
+        raise ValueError(f"unknown shape {o['shape']}")
+
+    def _make_arm(self, a: Arm) -> ArmState:
+        h, prefix = self.h, self.emb.robots[a.robot].prefix
+        joints = [h.joint(prefix + n) for n in a.joints]
+        arm = ArmState(
+            spec=a, joints=joints, qadr=[int(j.qadr) for j in joints], acts=[h.actuator(prefix + n) for n in a.actuators],
+            grip_act=h.actuator(prefix + a.gripper_actuator), site=h.id("site", f"{prefix}tcp_{a.name}"),
+            hand=h.id("body", prefix + a.hand), fingers={h.id("body", prefix + f) for f in a.fingers},
+            base_xy=np.array(self.emb.robots[a.robot].pos[:2], dtype=float))
+        arm.finger_qadr = [int(h.joint(prefix + n).qadr) for n in a.finger_joints]
+        arm.home = list(a.home) if a.home else list(h.getQ(J(arm.qadr)).to_py())
+        h.setQ(J(arm.qadr), J(arm.home))
+        if len(a.fingers) >= 2:      # finger closing direction, in the tool frame
+            pos, quat = self.tcp_pose(arm)
+            fa, fb = (np.array(h.body(h.id("body", prefix + f)).pos.to_py()) for f in (a.fingers[0], a.fingers[-1]))
+            d = rotate(conj(quat), fb - fa)
+            if np.linalg.norm(d) > 1e-6:
+                arm.close_dir = tuple(d / np.linalg.norm(d))
+        return arm
+
+    # --- messages to the browser ---------------------------------------------------------------------
+    def camera(self) -> dict:
+        return {"pos": [0.9, -0.9, 0.75], "target": [0.0, 0.0, 0.1], "extent": 1.0}
+
+    def scene_msg(self) -> dict:
+        return {"type": "scene", "engine": "mujoco", "embodiment": self.emb.name, "scene": self.scene_name,
+                "tint": self.emb.tint, "camera": self.camera(), "robots": [r.prefix for r in self.emb.robots],
+                "geoms": self._geoms, "frame": self.h.poses(self._geom_ids)}
+
+    def frame_msg(self) -> dict:
+        return {"type": "frame", "t": round(self.steps / self.hz, 3), "poses": self.h.poses(self._geom_ids)}
+
+    # --- stepping ----------------------------------------------------------------------------------
+    def _advance(self, n: int) -> None:
+        """n physics steps, publishing a frame at FRAME_HZ of sim time."""
+        while n > 0:
+            k = min(n, self._frame_every - self.steps % self._frame_every)
+            self.h.step(k)
+            self.steps += k
+            n -= k
+            if self.steps % self._frame_every == 0:
+                self.publish(self.frame_msg())
+            self.on_step()
+
+    def step(self) -> None:
+        self._advance(1)
+
+    def _settle(self, n: int) -> None:
+        self.h.step(n)
+        self.steps += n
+
+    def idle(self, seconds: float) -> None:
+        self._advance(max(1, int(seconds * self.hz)))
+
+    # --- arms --------------------------------------------------------------------------------------
+    def joints(self, arm: ArmState) -> list[float]:
+        return list(self.h.getQ(J(arm.qadr)).to_py())
+
+    def _drive(self, arm: ArmState, q=None) -> None:
+        q = list(q) if q is not None else self.joints(arm)
+        s = arm.spec
+        grip = s.open_ctrl + (s.closed_ctrl - s.open_ctrl) * arm.finger_frac
+        self.h.setCtrl(J(arm.acts + [arm.grip_act]), J([float(v) for v in q] + [grip]))
+        arm.cmd = q
+
+    def hold(self) -> None:
+        """Freeze every arm where it is (after an interrupt)."""
+        for arm in self.arms.values():
+            self._drive(arm)
+
+    def tcp_pose(self, arm: ArmState):
+        s = self.h.site(arm.site)
+        return list(s.pos.to_py()), list(s.quat.to_py())
+
+    def down_quat(self, arm: ArmState, yaw: float = 0.0):
+        return mulq(quat_from_euler([0, 0, yaw]), quat_from_euler(arm.spec.down_rpy))
+
+    def ee_yaw(self, arm: ArmState, closing_yaw: float) -> float:
+        """The tool yaw (for down_quat) that makes the fingers close along world direction closing_yaw."""
+        d = rotate(self.down_quat(arm, 0.0), np.array(arm.close_dir))
+        return closing_yaw - math.atan2(d[1], d[0])
+
+    def best_down_quat(self, arm: ArmState, pos, yaw: float = 0.0):
+        """Top-grasp orientation at pos; a parallel gripper flipped 180 deg grips the same, so take the reachable one."""
+        if not arm.spec.orient:
+            return None
+        cands = [self.down_quat(arm, yaw)]
+        if arm.spec.gripper != "hand":
+            cands.append(self.down_quat(arm, yaw + math.pi))
+        return min(cands, key=lambda q: self._ik(arm, pos, q, full=True)[1])
+
+    def _ik(self, arm: ArmState, pos, quat, seed=None, nullspace=None, full: bool = False, iters: int = 80,
+            search: bool = True):
+        """Joint targets for the tool point at pos/quat. If the first start gets stuck in a local minimum,
+        retry from home, a neutral pose and the other arm's mirror."""
+        q, err = self._ik_once(arm, pos, quat, seed, iters)
+        if search and err > 0.005:
+            for sd in self._seeds(arm):
+                q2, e2 = self._ik_once(arm, pos, quat, sd, iters)
+                if e2 < err:
+                    q, err = q2, e2
+                if err < 0.002:
+                    break
+        return (q, err) if full else q
+
+    def _ik_once(self, arm, pos, quat, seed, iters):
+        r = self.h.ik(arm.site, J(arm.joints), J([float(v) for v in pos]),
+                      J([float(v) for v in quat]) if (quat is not None and arm.spec.orient) else None,
+                      J([float(v) for v in seed]) if seed is not None else None, iters)
+        return list(r.q.to_py()), float(r.err)
+
+    def _seeds(self, arm: ArmState) -> list[list[float]]:
+        seeds = [list(arm.home)] if arm.home else []
+        seeds.append([min(max(0.0, j.range[0]), j.range[1]) if j.limited else 0.0 for j in arm.joints])
+        for other in self.arms.values():
+            if other is not arm and len(other.joints) == len(arm.joints):
+                q = self.joints(other)
+                seeds.append([v if "pitch" in n or "elbow" in n else -v for v, n in zip(q, arm.spec.joints)])
+                seeds.append(q)
+        return seeds
+
+    def _toward(self, arm: ArmState, cmd: np.ndarray, q, every: int) -> np.ndarray:
+        step = MAX_QDOT * every / self.hz
+        cmd = cmd + np.clip(np.array(q) - cmd, -step, step)
+        self._drive(arm, cmd.tolist())
+        return cmd
+
+    def move_tcp(self, arm: ArmState, pos, quat=None, speed: float = 0.25, timeout_s: float = 8.0) -> bool:
+        """Straight-line Cartesian move of one arm's tool point. Returns whether it got there."""
+        start_pos, start_q = self.tcp_pose(arm)
+        quat = quat if quat is not None else start_q
+        dist = float(np.linalg.norm(np.subtract(pos, start_pos)))
+        ang = 2 * math.acos(min(1.0, abs(float(np.dot(start_q, quat)))))
+        every = 4
+        n = max(int(max(dist / speed, ang / 1.5) * self.hz), 60)
+        cmd = np.array(self.joints(arm))
+        for i in range(every, n + every, every):
+            s = min(i, n) / n
+            s = s * s * (3 - 2 * s)
+            wp = np.add(start_pos, s * np.subtract(pos, start_pos))
+            q, err = self._ik(arm, wp, slerp(start_q, quat, s), seed=cmd, full=True)
+            if err > 0.02:            # out of reach: stop at the last reachable point
+                self.idle(0.3)
+                return False
+            cmd = self._toward(arm, cmd, q, every)
+            self._advance(every)
+        goal = np.array(self._ik(arm, pos, quat, seed=cmd))
+        last = np.array(self.tcp_pose(arm)[0])
+        for i in range(int(timeout_s * self.hz / every)):
+            here = np.array(self.tcp_pose(arm)[0])
+            if np.linalg.norm(here - pos) < 0.003 and np.allclose(cmd, goal, atol=1e-3):
+                break
+            if i % 6 == 5:            # stopped moving short of the target: it won't get closer
+                if np.allclose(cmd, goal, atol=1e-3) and np.linalg.norm(here - last) < 0.0005:
+                    break
+                last = here
+            cmd = self._toward(arm, cmd, goal, every)
+            self._advance(every)
+        return float(np.linalg.norm(np.subtract(self.tcp_pose(arm)[0], pos))) < 0.015
+
+    def follow(self, arm: ArmState, points, steps_per_point: int = 6) -> tuple[bool, str]:
+        """Track a list of [x, y, z, yaw] tool poses (pointing down), like a trajectory streamed to a robot."""
+        if not points:
+            return True, ""
+        offset = 0.0
+        if arm.spec.orient:   # a parallel gripper flipped 180 deg is the same grasp; keep one flip for the path
+            p0 = [float(v) for v in points[0][:3]]
+            y0 = self.ee_yaw(arm, float(points[0][3]) if len(points[0]) > 3 else 0.0)
+            if self._ik(arm, p0, self.down_quat(arm, y0 + math.pi), full=True)[1] < self._ik(arm, p0, self.down_quat(arm, y0), full=True)[1]:
+                offset = math.pi
+        cmd = np.array(self.joints(arm))
+        goal = cmd
+        for i, pt in enumerate(points):
+            pos = [float(v) for v in pt[:3]]
+            yaw = self.ee_yaw(arm, float(pt[3]) if len(pt) > 3 else 0.0)
+            quat = self.down_quat(arm, yaw + offset) if arm.spec.orient else None
+            goal, err = self._ik(arm, pos, quat, seed=cmd, full=True)
+            if err > 0.03:
+                self.idle(0.2)
+                return False, f"point {i} {[round(v, 3) for v in pos]} is out of reach"
+            cmd = self._toward(arm, cmd, goal, steps_per_point)
+            self._advance(steps_per_point)
+        for _ in range(int(2 * self.hz / 8)):     # settle on the last point
+            if np.allclose(cmd, goal, atol=1e-3):
+                break
+            cmd = self._toward(arm, cmd, goal, 8)
+            self._advance(8)
+        self.idle(0.15)
+        return True, ""
+
+    def move_joints(self, arm: ArmState, q, seconds: float = 1.0) -> None:
+        q0 = self.joints(arm)
+        n = max(int(seconds * self.hz / 4), 1)
+        for i in range(1, n + 1):
+            s = i / n
+            s = s * s * (3 - 2 * s)
+            self._drive(arm, [a + (b - a) * s for a, b in zip(q0, q)])
+            self._advance(4)
+
+    def holding(self, name: str) -> ArmState | None:
+        return next((a for a in self.arms.values() if a.attached and a.attached[0] == name), None)
+
+    def nearest_graspable(self, arm: ArmState, radius: float) -> str | None:
+        tcp = np.array(self.tcp_pose(arm)[0])
+        best, best_d = None, radius
+        for name, body in self.objects.items():
+            if self.holding(name) or name in self.static:
+                continue
+            lo, hi = (np.array(v.to_py()) for v in self.h.bodyAabb(body))
+            d = float(np.linalg.norm(np.clip(tcp, lo, hi) - tcp))
+            if d < best_d:
+                best, best_d = name, d
+        return best
+
+    def grip(self, arm: ArmState, close: bool) -> str | None:
+        """Close: hold an object only if both fingers touch it. Open: release."""
+        if not close:
+            if arm.attached:
+                self.h.weld(arm.attached[1], False)
+                arm.attached = None
+            arm.finger_frac = 0.0
+            self._drive(arm, arm.cmd)
+            self.idle(0.4)
+            return None
+        target = self.nearest_graspable(arm, 0.035)
+        arm.finger_frac = 1.0
+        self._drive(arm, arm.cmd)
+        self.idle(0.3)
+        touching = False
+        for _ in range(8):              # let the fingers settle against the object
+            if target is None or self._fingers_touch(arm, target):
+                touching = target is not None
+                break
+            self.idle(0.1)
+        if not touching:
+            return None
+        weld = f"hold/{arm.spec.name}/{target}"
+        self.h.weld(weld, True)
+        arm.attached = (target, weld)
+        if arm.finger_qadr:          # hold at the object's width; squeezing on into a welded object wedges it
+            s = arm.spec
+            q = float(np.mean(self.h.getQ(J(arm.finger_qadr)).to_py()))
+            arm.finger_frac = min(1.0, (s.finger_open - q) / (s.finger_open - s.finger_closed) + 0.03)
+            self._drive(arm, arm.cmd)
+        return target
+
+    def _fingers_touch(self, arm: ArmState, name: str) -> bool:
+        body, h = self.objects[name], self.h
+        touching = set()
+        for g1, g2, *_ in self.h.contacts().to_py():
+            b1, b2 = h.bodyOfGeom(int(g1)), h.bodyOfGeom(int(g2))
+            if b1 == body and b2 in arm.fingers:
+                touching.add(b2)
+            elif b2 == body and b1 in arm.fingers:
+                touching.add(b1)
+        return len(touching) >= 2
+
+    # --- state ---------------------------------------------------------------------------------------
+    def object_info(self, name: str) -> dict:
+        if name not in self.objects:
+            raise KeyError(f"no object named {name!r}; objects: {list(self.objects)}")
+        body = self.objects[name]
+        lo, hi = (v.to_py() for v in self.h.bodyAabb(body))
+        if self.kinds.get(name) in ("surface", "furniture"):
+            return {"name": name, "kind": self.kinds[name], "position": [round((l + u) / 2, 3) for l, u in zip(lo[:2], hi[:2])] + [round(hi[2], 3)],
+                    "yaw": 0.0, "dimensions": self.dims[name], "top_z": round(hi[2], 3), "container": False}
+        b = self.h.body(body)
+        pos, quat = list(b.pos.to_py()), list(b.quat.to_py())
+        if self.kinds.get(name) == "container":     # containers report their bottom
+            pos = [pos[0], pos[1], float(lo[2])]
+        yaw = yaw_of(quat)
+        dims = self.dims[name]
+        return {
+            "name": name,
+            "position": [round(float(x), 3) for x in pos],
+            "yaw": round(yaw, 3),
+            "dimensions": [round(float(x), 3) for x in dims],
+            "top_z": round(float(hi[2]), 3),
+            "grasp_point": [round(float(x), 3) for x in pos],
+            # world direction across the object's narrow side: pass to top_grasp(yaw)
+            "grasp_yaw": round(wrap_half(yaw + (0.0 if dims[0] <= dims[1] else math.pi / 2)), 3),
+            "container": self.kinds.get(name) == "container",
+            "kind": self.kinds.get(name, "object"),
+        }
+
+    def rgba(self, name: str) -> list[float]:
+        """Color of an object's first visible geom."""
+        for g in self.h.geomsOf(self.objects[name]).to_py():
+            return list(self.h.geomRgba(int(g)).to_py())
+        return [0.7, 0.7, 0.7, 1.0]
+
+    @property
+    def mobile(self) -> bool:
+        return False
+
+    def arm_base_xy(self, arm: ArmState) -> np.ndarray:
+        return arm.base_xy
+
+    def relations(self) -> set[str]:
+        """on(A, B) / inside(A, B) from contacts whose normal is mostly vertical; holding(arm, A)."""
+        h = self.h
+        rels = {f"holding({k}, {a.attached[0]})" for k, a in self.arms.items() if a.attached}
+        held = {a.attached[0] for a in self.arms.values() if a.attached}
+        names = {b: n for n, b in self.objects.items()}
+        for g1, g2, nx, ny, nz, dist in h.contacts().to_py():
+            b1, b2 = h.bodyOfGeom(int(g1)), h.bodyOfGeom(int(g2))
+            for top, bottom, up in ((b1, b2, -nz), (b2, b1, nz)):     # the normal points from geom1 to geom2
+                name = names.get(top)
+                if name is None or name in held or self.kinds.get(name) not in ("object", "container") or up < 0.6:
+                    continue
+                support = names.get(bottom) or (h.name("geom", int(g2 if top == b1 else g1)) if bottom == 0 else None)
+                if not support or support == name:
+                    continue
+                deep = self.kinds.get(support) == "container" and self.dims[support][2] >= 0.035
+                rels.add(f"{'inside' if deep else 'on'}({name}, {support})")
+        return rels
+
+    def checkpoint(self):
+        return self.h.save(), {k: (a.finger_frac, a.attached, list(a.cmd or [])) for k, a in self.arms.items()}
+
+    def restore(self, ck) -> None:
+        state, arms = ck
+        self.h.load(state)
+        for k, (frac, att, cmd) in arms.items():
+            a = self.arms[k]
+            a.finger_frac, a.attached, a.cmd = frac, att, cmd or None
+            self._drive(a, a.cmd)
+        self.publish(self.frame_msg())
+
+    def render_png(self, width: int = 640, height: int = 480) -> bytes | None:
+        return None            # no camera images in the browser showcase yet
+
+    def close(self) -> None:
+        pass
+
+
+# --- small math (quaternions x y z w, like PyBullet) ----------------------------------------------------
+def quat_from_euler(rpy):
+    r, p, y = (float(v) / 2 for v in rpy)
+    cr, sr, cp, sp, cy, sy = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(y), math.sin(y)
+    return [sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy, cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy]
+
+
+def mulq(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]
+
+
+def conj(q):
+    return [-q[0], -q[1], -q[2], q[3]]
+
+
+def rotate(q, v) -> np.ndarray:
+    return np.array(mulq(mulq(q, [float(v[0]), float(v[1]), float(v[2]), 0.0]), conj(q))[:3])
+
+
+def yaw_of(q) -> float:
+    x, y, z, w = q
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def wrap_half(a: float) -> float:
+    """Wrap to (-pi/2, pi/2]: a parallel grasp at a and a + pi is the same."""
+    while a > math.pi / 2:
+        a -= math.pi
+    while a <= -math.pi / 2:
+        a += math.pi
+    return a
+
+
+def slerp(q0, q1, t):
+    q0, q1 = np.array(q0, dtype=float), np.array(q1, dtype=float)
+    d = float(np.dot(q0, q1))
+    if d < 0:
+        q1, d = -q1, -d
+    if d > 0.9995:
+        q = q0 + t * (q1 - q0)
+        return list(q / np.linalg.norm(q))
+    th = math.acos(d)
+    return list((math.sin((1 - t) * th) * q0 + math.sin(t * th) * q1) / math.sin(th))

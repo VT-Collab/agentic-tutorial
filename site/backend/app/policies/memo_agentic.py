@@ -5,7 +5,7 @@ Checkpoints, review, rollback and the skillbook stay in the harness.
 Per visitor session:
   <session>/workspace   opencode's project dir; read/write/edit/list/glob/grep allowed only here
   <session>/home        HOME + opencode config/data; outside the workspace, so the model can't read it
-The model talks to the real LLM through agentic/proxy.py, so the API key never reaches opencode.
+opencode's model calls go through agentic/proxy.py to the visitor's browser, which runs the model they picked.
 """
 
 from __future__ import annotations
@@ -80,18 +80,21 @@ class MemoAgentic(Policy):
         for name in ("opencode.json", "opencode.jsonc", ".opencode"):
             p = os.path.join(workspace, name)
             shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else (os.path.exists(p) and os.remove(p))
+        mocked = ctx.llm.name.startswith("mock")
+        if not mocked and not ctx.llm.tools:
+            ctx.log("error", f"MEMO-agentic needs a model that can call tools, and {ctx.llm.name} can't here. "
+                             "Sign in with OpenRouter or use your local Ollama.")
+            return
         tools = RobotTools(ctx, None, workspace=workspace)
         server = MCPServer(tools.schemas())
-        mocked = ctx.llm.name.startswith("mock")
-        llm_server = MockOpenAI() if mocked else LLMProxy(
-            os.environ.get("LLM_BASE_URL", ""), os.environ.get("LLM_API_KEY", "none"), ctx.emit, ctx.stream_start)
+        llm_server = MockOpenAI() if mocked else LLMProxy(ctx.llm.bridge, ctx.llm.name, ctx.emit, ctx.stream_start)
         config = self._write_config(home, ctx, server.url, llm_server.url)
         proc = None
         try:
             debug = ["--print-logs", "--log-level", "DEBUG"] if os.environ.get("OPENCODE_DEBUG") else []
             proc = subprocess.Popen(
                 [OPENCODE, "run", "--dir", workspace, "--format", "json", "--pure", *debug, "--title", "robot",
-                 "--agent", "robot", "--model", f"llm/{ctx.llm.name}", task],
+                 "--agent", "robot", "--model", f"llm/{_alias(ctx)}", task],
                 cwd=workspace, env=self._env(workspace, home, config), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, preexec_fn=_lift_memory_limit)
             events: queue.Queue = queue.Queue()
@@ -170,7 +173,7 @@ class MemoAgentic(Policy):
 
     @staticmethod
     def _write_config(home: str, ctx: Context, mcp_url: str, llm_url: str) -> str:
-        model = ctx.llm.name
+        model = _alias(ctx)
         caps = {"attachment": True, "modalities": {"input": ["text", "image"], "output": ["text"]}} if ctx.llm.vision else {}
         cfg = {
             "$schema": "https://opencode.ai/config.json",
@@ -202,6 +205,11 @@ class MemoAgentic(Policy):
                    OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_DISABLE_LSP_DOWNLOAD="1", OPENCODE_DISABLE_DEFAULT_PLUGINS="1",
                    OPENCODE_DISABLE_MODELS_FETCH="1")
         return env
+
+
+def _alias(ctx: Context) -> str:
+    """opencode's name for the model: page model names have '/' and ':', which opencode would misread."""
+    return ctx.llm.name if ctx.llm.name.startswith("mock") else "browser"
 
 
 def _lift_memory_limit():

@@ -12,7 +12,8 @@ import traceback
 from . import memory as mem
 from .errors import Interrupted, Stopped
 from .human import Human
-from .llm.client import available_models, make_llm
+from .llm.bridge import Bridge
+from .llm.client import make_llm
 from .policies import POLICIES
 from .policies.memo_agentic import cleanup_session
 from .policies.base import Context
@@ -27,7 +28,7 @@ MEM_LIMIT = 3 * 1024**3
 AGENT_SLOTS = None    # shared across workers; set by worker_main
 
 
-def worker_main(inbox, out, interrupt, stop, init: dict, agent_slots=None) -> None:
+def worker_main(inbox, out, interrupt, stop, init: dict, agent_slots=None, replies=None) -> None:
     global AGENT_SLOTS
     AGENT_SLOTS = agent_slots
     try:
@@ -36,6 +37,7 @@ def worker_main(inbox, out, interrupt, stop, init: dict, agent_slots=None) -> No
     except (ValueError, OSError):
         pass
     emit = out.put
+    bridge = Bridge(emit, replies, stop) if replies is not None else None
 
     def on_step():
         if stop.is_set():
@@ -98,7 +100,7 @@ def worker_main(inbox, out, interrupt, stop, init: dict, agent_slots=None) -> No
         elif memory_message(msg):
             pass
         elif kind == "start":
-            run_episode(msg, world, human, memory, emit)
+            run_episode(msg, world, human, memory, emit, bridge)
         elif kind == "say":       # a correction while idle: keep it for the next task
             human.notes.append(msg.get("text", ""))
     cleanup_session(memory)
@@ -108,7 +110,7 @@ def worker_main(inbox, out, interrupt, stop, init: dict, agent_slots=None) -> No
 
 RUNS_DIR = os.environ.get("RUNS_DIR", os.path.join(os.path.dirname(os.path.dirname(__file__)), "runs"))
 SESSION = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
-SKIP = {"frame", "ghost", "stream", "stream_start"}     # bulky; each reply's text is in stream_end
+SKIP = {"frame", "ghost", "stream", "stream_start", "llm_request", "llm_cancel"}   # bulky; replies are in stream_end
 
 
 def episode_log(emit, task: str, policy: str, model: str, world: World):
@@ -131,18 +133,19 @@ def episode_log(emit, task: str, policy: str, model: str, world: World):
     return logged
 
 
-def run_episode(msg: dict, world: World, human: Human, memory: dict, emit) -> None:
+def run_episode(msg: dict, world: World, human: Human, memory: dict, emit, bridge=None) -> None:
     policy_cls = POLICIES.get(msg.get("policy", ""))
     task = (msg.get("task") or "").strip()[:500]
     if policy_cls is None or not task:
         emit({"type": "log", "role": "system", "text": "Pick a method and enter a task."})
         return
-    model = msg.get("model") if msg.get("model") in available_models() else "mock"
+    llm = make_llm(msg.get("model"), bridge, vision=bool(msg.get("vision")), tools=bool(msg.get("tools")))
+    model = llm.name
     review_s = msg.get("review_s", 5)
     base_emit = emit
     emit = episode_log(emit, task, policy_cls.name, model, world)
     human.emit = emit
-    ctx = Context(world=world, robot=RobotAPI(world), human=human, llm=make_llm(model), emit=emit,
+    ctx = Context(world=world, robot=RobotAPI(world), human=human, llm=llm, emit=emit,
                   review_s=None if review_s in (None, 0) else float(review_s), memory=memory)
     label = f"{policy_cls.label}" + (f" with {model}" if policy_cls.uses_llm else "")
     emit({"type": "episode", "task": task, "policy": policy_cls.name})

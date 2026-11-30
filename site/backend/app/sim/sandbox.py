@@ -1,7 +1,7 @@
 """Run LLM-written code against the robot API.
 
 Visitors steer the model (task text, corrections), so model code is untrusted. Layers:
-1. The process that runs it holds no secrets: the API key lives in the web process (see llm_relay.py).
+1. The process that runs it holds no secrets: the server has no model keys (models run in the visitor's browser).
 2. Code is checked before it runs (check()): no attributes starting with "_" (how Python sandbox
    escapes walk from any object to os.environ) and no dunder names; no file or ctypes attributes;
    no str.format (it can reach attributes from inside a string).

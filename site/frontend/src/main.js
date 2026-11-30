@@ -1,11 +1,25 @@
 import { Viewer } from "./viewer.js";
+import * as models from "./tutorial/models.js";
 
 const $ = (id) => document.getElementById(id);
 const viewer = new Viewer($("canvas"));
 let ws = null;
+// ?engine=mujoco: everything runs in this browser (src/mj/worker.js) instead of on the backend
+const MUJOCO = new URLSearchParams(location.search).get("engine") === "mujoco";
+let worker = null;
 let config = null;
 let running = false;
 let reviewTimer = null;
+
+// Model choices beyond the server's mock: Qwen3-4B on this GPU, OpenRouter with the visitor's own key, and the
+// visitor's local Ollama. The server never calls a model: it sends llm_request and this page answers (llm/bridge.py).
+const OPENROUTER_PICKS = ["openai/gpt-oss-120b", "deepseek/deepseek-v4.1-flash", "z-ai/glm-5.3",
+  "google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free"];
+const PAGE_MODEL = "Qwen3-4B";
+const PAGE_CONTEXT = 12288;        // tokens; prompts with the robot API, memory and code need more than WebLLM's 4096
+const modelInfo = new Map();       // select value -> { vision, tools }
+let ollamaModels = null;
+let gpu = null;
 
 const STATUS = {
   idle: "Ready", thinking: "Thinking", executing: "Moving", subtask: "Subtask",
@@ -13,13 +27,103 @@ const STATUS = {
 };
 
 async function init() {
-  config = await (await fetch("/api/config")).json();
+  config = MUJOCO ? await startWorker() : await (await fetch("/api/config")).json();
   fill($("scene"), config.scenes);
   fillRobots();
   fill($("policy"), config.policies.map((p) => ({ ...p, label: p.planned ? `${p.label} (soon)` : p.label, disabled: p.planned })));
-  fill($("model"), config.models.map((m) => ({ name: m, label: m })));
+  gpu = await models.gpuInfo();
+  try {
+    await models.openrouter.finishSignIn();
+  } catch (e) {
+    note(String(e.message || e));
+  }
+  await fillModels();
   showBlurb();
   connect();
+}
+
+function note(text) {
+  $("model-note").hidden = !text;
+  $("model-note").textContent = text || "";
+}
+
+async function fillModels(pick) {
+  const sel = $("model"), keep = pick || sel.value;
+  sel.innerHTML = "";
+  modelInfo.clear();
+  const group = (label, items) => {
+    if (!items.length) return;
+    const g = document.createElement("optgroup");
+    g.label = label;
+    for (const [value, text, info] of items) {
+      g.append(new Option(text, value));
+      modelInfo.set(value, info);
+    }
+    sel.append(g);
+  };
+  group("No model", config.models.filter((m) => m.startsWith("mock")).map((m) => [m, m, { vision: m === "mock-vision" }]));
+  if (gpu) group("On this computer's GPU", [[PAGE_MODEL, `${PAGE_MODEL} (2.3 GB download)`, { vision: false, tools: false }]]);
+  if (models.openrouter.key()) {
+    let info = {};
+    try {
+      info = await models.openrouter.info();
+    } catch {
+      note("Couldn't load OpenRouter's model list.");
+    }
+    const ids = [...OPENROUTER_PICKS.filter((id) => info[id]), ...customIds.filter((id) => !OPENROUTER_PICKS.includes(id))];
+    group("OpenRouter", [...ids.map((id) => [`openrouter:${id}`, id.replace(/:free$/, " (free)"), info[id] || { tools: true }]),
+      ["openrouter-other", "Other OpenRouter model…", null]]);
+  }
+  if (ollamaModels) group("Your Ollama", ollamaModels.map(([name, info]) => [`ollama:${name}`, name, info]));
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : (models.openrouter.key()
+    ? `openrouter:${OPENROUTER_PICKS[0]}` : "mock");
+  $("or-sign").textContent = models.openrouter.key() ? "Sign out of OpenRouter" : "Sign in with OpenRouter";
+}
+
+const customIds = [];
+let lastModel = "mock";
+$("model").onchange = async () => {
+  if ($("model").value !== "openrouter-other") { lastModel = $("model").value; return; }
+  const id = prompt("OpenRouter model id (see openrouter.ai/models), e.g. qwen/qwen3.8-flash")?.trim();
+  if (id) customIds.push(id);
+  await fillModels(id ? `openrouter:${id}` : lastModel);
+  lastModel = $("model").value;
+};
+$("or-sign").onclick = async () => {
+  if (!models.openrouter.key()) return models.openrouter.signIn();
+  models.openrouter.signOut();
+  await fillModels();
+};
+$("ollama-use").onclick = async () => {
+  note("Looking for Ollama on this computer…");
+  try {
+    const names = await models.ollama.models();
+    ollamaModels = await Promise.all(names.map(async (n) => {
+      const caps = await models.ollama.capabilities(n);
+      return [n, { vision: caps.includes("vision"), tools: caps.includes("tools") }];
+    }));
+    note(names.length ? `${names.length} models from your Ollama.` : "Ollama is running but has no models. Try: ollama pull qwen3:8b");
+    await fillModels(names.length ? `ollama:${names[0]}` : undefined);
+  } catch {
+    note(`Can't reach Ollama at localhost:11434. Start it with OLLAMA_ORIGINS=${location.origin} ollama serve`);
+  }
+};
+
+// The server's model calls, answered here and streamed back as OpenAI chunks
+const calls = new Map();
+async function answerRequest(m) {
+  const ctl = new AbortController();
+  calls.set(m.id, ctl);
+  try {
+    const body = m.body.model === PAGE_MODEL ? { ...m.body, context: PAGE_CONTEXT } : m.body;
+    await models.stream(body, (chunk) => send({ type: "llm_chunk", id: m.id, chunk }),
+      { signal: ctl.signal, onProgress: (p) => setStatus("thinking", p.text) });
+    send({ type: "llm_done", id: m.id });
+  } catch (e) {
+    if (!ctl.signal.aborted) send({ type: "llm_error", id: m.id, error: String(e.message || e) });
+  } finally {
+    calls.delete(m.id);
+  }
 }
 
 function fill(sel, items) {
@@ -48,7 +152,32 @@ function showBlurb() {
   $("model").disabled = p && !p.uses_llm;
 }
 
+function startWorker() {
+  return new Promise((resolve) => {
+    worker = new Worker(new URL("./mj/worker.js", import.meta.url), { type: "module" });
+    // shared memory lets the stop button reach running model code, and lets the worker pace motion in real time
+    const sab = self.crossOriginIsolated ? new SharedArrayBuffer(12) : null;
+    worker.onmessage = ({ data: m }) => {
+      if (m.type === "config") resolve(m.config);
+      else if (m.type === "llm") answerModel(m);
+      else handle(m);
+    };
+    worker.postMessage({ type: "init", flags: sab });
+  });
+}
+
+async function answerModel(m) {
+  let text = null, error = null;
+  try {
+    text = await models.chat(JSON.parse(m.body), (p) => setStatus("thinking", p.text));
+  } catch (e) {
+    error = String(e.message || e);
+  }
+  worker.postMessage({ type: "llm_reply", id: m.id, text, error });
+}
+
 function connect() {
+  if (MUJOCO) return;        // the worker built the default scene already
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const q = new URLSearchParams({ embodiment: $("embodiment").value, scene: $("scene").value });
   ws = new WebSocket(`${proto}://${location.host}/ws?${q}`);
@@ -57,12 +186,15 @@ function connect() {
 }
 
 function send(msg) {
+  if (MUJOCO) return worker?.postMessage(msg);
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
 function handle(m) {
   switch (m.type) {
     case "scene": $("queue").hidden = true; viewer.load(m); break;
+    case "llm_request": answerRequest(m); break;
+    case "llm_cancel": calls.get(m.id)?.abort(); break;
     case "frame": viewer.frame(m.poses); break;
     case "queue": $("queue").hidden = false; $("queue").textContent = `In line: ${m.position}`; break;
     case "status": setStatus(m.state, m.detail); break;
@@ -362,7 +494,8 @@ $("embodiment").onchange = () => send({ type: "reset", embodiment: $("embodiment
 $("task-form").onsubmit = (e) => {
   e.preventDefault();
   const task = $("task").value.trim() || $("task").placeholder;
-  send({ type: "start", policy: $("policy").value, model: $("model").value, task });
+  const model = $("model").value, info = modelInfo.get(model) || {};
+  send({ type: "start", policy: $("policy").value, model, vision: !!info.vision, tools: !!info.tools, task });
 };
 $("interrupt").onclick = () => send({ type: "interrupt" });
 $("review-form").onsubmit = (e) => {

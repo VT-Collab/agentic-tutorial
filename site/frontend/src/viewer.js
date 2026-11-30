@@ -66,6 +66,7 @@ export class Viewer {
   }
 
   load(msg) {
+    if (msg.engine === "mujoco") msg = fromMujoco(msg);
     this.root.clear();
     if (msg.camera && msg.scene !== this.sceneName) {   // new scene: frame it
       this.sceneName = msg.scene;
@@ -98,6 +99,13 @@ export class Viewer {
   }
 
   frame(poses) {
+    if (ArrayBuffer.isView(poses)) {       // MuJoCo: one flat array, 7 numbers per node
+      for (let i = 0; i < this.nodes.length && 7 * i < poses.length; i++) {
+        this.nodes[i].position.set(poses[7 * i], poses[7 * i + 1], poses[7 * i + 2]);
+        this.nodes[i].quaternion.set(poses[7 * i + 3], poses[7 * i + 4], poses[7 * i + 5], poses[7 * i + 6]);
+      }
+      return;
+    }
     poses.forEach((p, i) => {
       const g = this.nodes[i];
       if (!g) return;
@@ -222,7 +230,14 @@ export class Viewer {
     } else if (v.geom === "sphere") put(new THREE.SphereGeometry(v.radius, 48, 32));
     else if (v.geom === "cylinder") put(new THREE.CylinderGeometry(v.radius, v.radius, v.length, 64, 1), true);
     else if (v.geom === "capsule") put(new THREE.CapsuleGeometry(v.radius, v.length, 12, 48), true);
-    else if (v.geom === "mesh") {
+    else if (v.geom === "mesh" && v.vert) {        // MuJoCo: the mesh arrives as arrays
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.BufferAttribute(v.vert, 3));
+      geom.setIndex(new THREE.BufferAttribute(v.face, 1));
+      geom.computeVertexNormals();
+      mat.side = THREE.DoubleSide;        // some CAD parts are open shells
+      put(geom);
+    } else if (v.geom === "mesh") {
       holder.scale.set(...(v.scale || [1, 1, 1]));
       loadMesh(v.mesh).then((obj) => {
         obj.traverse((o) => {
@@ -235,6 +250,23 @@ export class Viewer {
       }).catch((e) => console.warn("mesh failed", v.mesh, e));
     }
   }
+}
+
+// --- MuJoCo scenes: one node per visual geom, posed by the frame array ---------------------------
+function fromMujoco(msg) {
+  const robot = (body) => (msg.robots || []).some((p) => body.startsWith(p));
+  const nodes = msg.geoms.map((g) => {
+    const body = robot(g.body) ? "robot" : g.body;
+    const v = { geom: g.geom, rgba: g.rgba, pos: [0, 0, 0], quat: [0, 0, 0, 1] };
+    const [a, b, c] = g.size;
+    if (g.geom === "box") v.size = [2 * a, 2 * b, 2 * c];
+    else if (g.geom === "sphere") v.radius = a;
+    else if (g.geom === "cylinder" || g.geom === "capsule") Object.assign(v, { radius: a, length: 2 * b });
+    else if (g.geom === "plane") Object.assign(v, { geom: "box", size: [2 * a, 2 * b, 0.02], pos: [0, 0, -0.01], material: "tile" });
+    else if (g.geom === "mesh") Object.assign(v, { vert: g.vert, face: g.face });
+    return { body, visuals: [v] };
+  });
+  return { ...msg, nodes, frame: msg.frame };
 }
 
 // --- materials from the backend's hints (no image assets) ---------------------------------------
