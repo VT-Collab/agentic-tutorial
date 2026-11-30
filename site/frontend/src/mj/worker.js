@@ -9,6 +9,7 @@ const SOURCES = import.meta.glob(["@code/agentic_policies/*.py", "@code/agentic_
   { query: "?raw", import: "default", eager: true });
 
 let py = null;
+let chain = Promise.resolve();
 let session = null;
 let flags = null;            // shared with the page: [0] stop, [1] interrupt, [2] a cell to sleep on
 let nextId = 0;
@@ -54,20 +55,28 @@ function emit(pyMsg) {
   }
 }
 
-async function loadRobots(host) {
-  const { robots } = await (await fetch(`${BASE}mujoco/index.json`)).json();
-  for (const dir of robots) {
-    const src = await (await fetch(`${BASE}mujoco/${dir}/SOURCE.json`)).json();
-    await Promise.all(src.files.map(async (f) => {
-      const r = await fetch(`${BASE}mujoco/${dir}/${f}`);
-      if (f.endsWith(".xml")) {
-        py.FS.mkdirTree(`/mujoco/${dir}`);
-        py.FS.writeFile(`/mujoco/${dir}/${f}`, await r.text());
-      } else if (/\.(stl|obj|msh|png)$/.test(f)) {
-        host.addFile(`robots/${dir}/${f}`, new Uint8Array(await r.arrayBuffer()));
-      }
-    }));
-  }
+// robot files are fetched when a robot is first shown (all of them are ~20 MB)
+const loaded = new Set();
+let config = null;
+async function loadRobot(host, dir) {
+  if (loaded.has(dir)) return;
+  const src = await (await fetch(`${BASE}mujoco/${dir}/SOURCE.json`)).json();
+  await Promise.all(src.files.map(async (f) => {
+    const r = await fetch(`${BASE}mujoco/${dir}/${f}`);
+    if (f.endsWith(".xml")) {
+      py.FS.mkdirTree(`/mujoco/${dir}`);
+      py.FS.writeFile(`/mujoco/${dir}/${f}`, await r.text());
+    } else if (/\.(stl|obj|msh|png)$/.test(f)) {
+      host.addFile(`robots/${dir}/${f}`, new Uint8Array(await r.arrayBuffer()));
+    }
+  }));
+  loaded.add(dir);
+}
+
+async function ensureRobot(name) {
+  const e = config.embodiments.find((x) => x.name === name) || config.embodiments[0];
+  if (e.robots.some((d) => !loaded.has(d))) status(`loading the ${e.label}…`);
+  for (const dir of e.robots) await loadRobot(self.simHost, dir);
 }
 
 async function init(msg) {
@@ -78,8 +87,8 @@ async function init(msg) {
   const [mj, pyo] = await Promise.all([loadMujoco(), loadPyodide()]);
   py = pyo;
   self.simHost = createHost(mj);
-  status("loading robots and Python…");
-  await Promise.all([loadRobots(self.simHost), py.loadPackage(["numpy"])]);
+  status("loading Python…");
+  await py.loadPackage(["numpy"]);
   for (const [path, text] of Object.entries(SOURCES)) {
     const dst = "/home/pyodide/" + path.slice(path.lastIndexOf("agentic_policies/"));
     py.FS.mkdirTree(dst.slice(0, dst.lastIndexOf("/")));
@@ -90,7 +99,8 @@ async function init(msg) {
   self.emitToPage = emit;
   await py.runPythonAsync("import sys; sys.path.insert(0, '/home/pyodide')\nfrom agentic_policies.arm.session import Session");
   session = py.globals.get("Session")(self.emitToPage);
-  const config = session.config().toJs({ dict_converter: Object.fromEntries });
+  config = session.config().toJs({ dict_converter: Object.fromEntries });
+  await ensureRobot(msg.embodiment || "panda");
   postMessage({ type: "config", config });
   session.build(msg.embodiment || "panda", msg.scene || "cubes");
 }
@@ -111,5 +121,9 @@ onmessage = ({ data: m }) => {
   if (flags && m.type === "stop") Atomics.store(flags, 0, 1);
   if (flags && m.type === "interrupt") Atomics.store(flags, 1, 1);
   if (flags && m.type === "start") Atomics.store(flags, 0, 0);
-  session.receive(py.toPy(m));
+  // in order: a reset may first fetch its robot's files, and a start sent right after must wait for it
+  chain = chain.then(async () => {
+    if (m.type === "reset") await ensureRobot(m.embodiment);
+    session.receive(py.toPy(m));
+  }).catch((e) => postMessage({ type: "status", state: "error", detail: String(e.message || e) }));
 };

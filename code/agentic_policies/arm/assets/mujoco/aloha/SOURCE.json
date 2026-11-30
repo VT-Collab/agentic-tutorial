@@ -1,0 +1,28 @@
+{
+ "menagerie_commit": "370c43965323",
+ "xml": [
+  "aloha.xml",
+  "joint_position_actuators.xml",
+  "keyframe_ctrl.xml"
+ ],
+ "faces": 2000,
+ "files": [
+  "LICENSE",
+  "README.md",
+  "aloha.xml",
+  "assets/d405_solid.stl",
+  "assets/vx300s_1_base.stl",
+  "assets/vx300s_2_shoulder.stl",
+  "assets/vx300s_3_upper_arm.stl",
+  "assets/vx300s_4_upper_forearm.stl",
+  "assets/vx300s_5_lower_forearm.stl",
+  "assets/vx300s_6_wrist.stl",
+  "assets/vx300s_7_gripper_bar.stl",
+  "assets/vx300s_7_gripper_prop.stl",
+  "assets/vx300s_7_gripper_wrist_mount.stl",
+  "assets/vx300s_8_custom_finger_left.stl",
+  "assets/vx300s_8_custom_finger_right.stl",
+  "joint_position_actuators.xml",
+  "keyframe_ctrl.xml"
+ ]
+}

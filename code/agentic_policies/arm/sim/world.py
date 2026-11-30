@@ -29,6 +29,8 @@ from .scenes import SCENES
 # robot files: in the browser the loader copies them into Pyodide's file system; locally they ship with the package
 ROBOTS = "/mujoco" if sys.platform == "emscripten" else str(Path(__file__).resolve().parents[1] / "assets" / "mujoco")
 FRAME_HZ = 30
+APPROACH_SPEED = 0.1            # m/s, straight down onto an object
+STIFF_KP = 1500                 # arm joints' position gain (N m / rad)
 MAX_QDOT = 2.4                  # rad/s: joint targets are rate-limited so an IK branch flip can't swing the arm
 TABLE_BACK, TABLE_HALF_Y, TABLE_T = 0.6, 0.5, 0.04
 WOOD, TILE = "0.62 0.52 0.40 1", "0.86 0.85 0.83 1"
@@ -36,6 +38,18 @@ WOOD, TILE = "0.62 0.52 0.40 1", "0.86 0.85 0.83 1"
 
 def J(x):
     return to_js(x)
+
+
+def _inline_includes(root: ET.Element, folder: str) -> None:
+    """Replace <include file="..."/> with the included file's elements (MuJoCo's file system holds only meshes)."""
+    for parent in list(root.iter()):
+        for k, child in reversed(list(enumerate(parent))):
+            if child.tag == "include":
+                inc = ET.parse(f"{folder}/{child.get('file')}").getroot()
+                _inline_includes(inc, folder)
+                parent.remove(child)
+                for j, e in enumerate(list(inc)):
+                    parent.insert(k + j, e)
 
 
 @dataclass
@@ -114,9 +128,19 @@ class World:
         """The robot file with gravity compensation (like a real arm's controller) and a tool-point site."""
         r = self.emb.robots[i]
         root = ET.parse(f"{ROBOTS}/{r.dir}/{r.xml}").getroot()
+        _inline_includes(root, f"{ROBOTS}/{r.dir}")
         comp = root.find("compiler")
         if comp is not None and comp.get("meshdir"):
             comp.set("meshdir", f"robots/{r.dir}/{comp.get('meshdir')}")
+        # stiff joint tracking, like a real arm's controller (some Menagerie arms ship kp ~10-80, which lags by cm)
+        arm_joints = {j for a in self.emb.arms if a.robot == i for j in a.joints}
+        for act in root.iter("position"):
+            if act.get("joint") in arm_joints:
+                for k in ("kv", "forcerange"):
+                    act.attrib.pop(k, None)
+                act.set("kp", str(STIFF_KP))
+                act.set("dampratio", "1")
+                act.set("forcelimited", "false")
         for b in root.iter("body"):
             b.set("gravcomp", "1")
             for a in self.emb.arms:
@@ -194,7 +218,7 @@ class World:
             spec=a, joints=joints, qadr=[int(j.qadr) for j in joints], acts=[h.actuator(prefix + n) for n in a.actuators],
             grip_act=h.actuator(prefix + a.gripper_actuator), site=h.id("site", f"{prefix}tcp_{a.name}"),
             hand=h.id("body", prefix + a.hand), fingers={h.id("body", prefix + f) for f in a.fingers},
-            base_xy=np.array(self.emb.robots[a.robot].pos[:2], dtype=float))
+            base_xy=np.array(h.body(h.id("body", prefix + self.emb.robots[a.robot].root)).pos.to_py()[:2], dtype=float))
         arm.finger_qadr = [int(h.joint(prefix + n).qadr) for n in a.finger_joints]
         arm.home = list(a.home) if a.home else list(h.getQ(J(arm.qadr)).to_py())
         h.setQ(J(arm.qadr), J(arm.home))
@@ -275,7 +299,9 @@ class World:
         cands = [self.down_quat(arm, yaw)]
         if arm.spec.gripper != "hand":
             cands.append(self.down_quat(arm, yaw + math.pi))
-        return min(cands, key=lambda q: self._ik(arm, pos, q, full=True)[1])
+        # when both flips reach, keep the one nearest the current orientation: the other turns the wrist half a turn
+        now = np.array(self.tcp_pose(arm)[1])
+        return min(cands, key=lambda q: (round(self._ik(arm, pos, q, full=True)[1] / 0.005), -abs(float(np.dot(now, q)))))
 
     def _ik(self, arm: ArmState, pos, quat, seed=None, nullspace=None, full: bool = False, iters: int = 80,
             search: bool = True):
@@ -296,6 +322,12 @@ class World:
                       J([float(v) for v in quat]) if (quat is not None and arm.spec.orient) else None,
                       J([float(v) for v in seed]) if seed is not None else None, iters)
         return list(r.q.to_py()), float(r.err)
+
+    def _ik_path(self, arm: ArmState, pos, quat, seed):
+        """IK for the next point of a path: continue from the current joints, and only search other starts when
+        the point is really out of reach (a distant solution would swing the arm through other poses)."""
+        q, err = self._ik(arm, pos, quat, seed=seed, full=True, search=False)
+        return (q, err) if err <= 0.02 else self._ik(arm, pos, quat, seed=seed, full=True)
 
     def _seeds(self, arm: ArmState) -> list[list[float]]:
         seeds = [list(arm.home)] if arm.home else []
@@ -318,6 +350,8 @@ class World:
         start_pos, start_q = self.tcp_pose(arm)
         quat = quat if quat is not None else start_q
         dist = float(np.linalg.norm(np.subtract(pos, start_pos)))
+        if pos[2] < start_pos[2] - 0.01 and np.hypot(pos[0] - start_pos[0], pos[1] - start_pos[1]) < 0.02:
+            speed = min(speed, APPROACH_SPEED)    # final approach straight down: slow, so the fingers don't drift into it
         ang = 2 * math.acos(min(1.0, abs(float(np.dot(start_q, quat)))))
         every = 4
         n = max(int(max(dist / speed, ang / 1.5) * self.hz), 60)
@@ -326,13 +360,13 @@ class World:
             s = min(i, n) / n
             s = s * s * (3 - 2 * s)
             wp = np.add(start_pos, s * np.subtract(pos, start_pos))
-            q, err = self._ik(arm, wp, slerp(start_q, quat, s), seed=cmd, full=True)
+            q, err = self._ik_path(arm, wp, slerp(start_q, quat, s), seed=cmd)
             if err > 0.02:            # out of reach: stop at the last reachable point
                 self.idle(0.3)
                 return False
             cmd = self._toward(arm, cmd, q, every)
             self._advance(every)
-        goal = np.array(self._ik(arm, pos, quat, seed=cmd))
+        goal = np.array(self._ik_path(arm, pos, quat, seed=cmd)[0])
         last = np.array(self.tcp_pose(arm)[0])
         for i in range(int(timeout_s * self.hz / every)):
             here = np.array(self.tcp_pose(arm)[0])
@@ -362,7 +396,7 @@ class World:
             pos = [float(v) for v in pt[:3]]
             yaw = self.ee_yaw(arm, float(pt[3]) if len(pt) > 3 else 0.0)
             quat = self.down_quat(arm, yaw + offset) if arm.spec.orient else None
-            goal, err = self._ik(arm, pos, quat, seed=cmd, full=True)
+            goal, err = self._ik_path(arm, pos, quat, seed=cmd)
             if err > 0.03:
                 self.idle(0.2)
                 return False, f"point {i} {[round(v, 3) for v in pos]} is out of reach"

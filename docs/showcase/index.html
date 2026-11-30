@@ -5,10 +5,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Showcase · Agentic Policies</title>
-  <script type="module" crossorigin src="/agentic-tutorial/assets/showcase-DitkBpde.js"></script>
+  <script type="module" crossorigin src="/agentic-tutorial/assets/showcase-DhPtY3or.js"></script>
   <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/modulepreload-polyfill-B5Qt9EMX.js">
   <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/models-lEHK-GS0.js">
-  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/showcase-DzlLWQoE.css">
+  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/showcase-CBYclAjB.css">
 </head>
 <body>
   <main>
@@ -18,17 +18,18 @@
       <div id="hud">
         <div id="relations"></div>
         <button id="interrupt" hidden>Stop &amp; correct</button>
-        <section id="mem">
+        <section id="harness">
           <header>
-            <button id="mem-toggle" type="button" title="Show or hide">Memory <span id="mem-count">0</span></button>
-            <input id="mem-filter" placeholder="filter" autocomplete="off" />
-            <button id="forget" type="button" title="Forget everything">clear</button>
+            <div class="tabs" role="tablist">
+              <button type="button" data-tab="tools" class="on">Tools <span id="n-tools" class="count">0</span></button>
+              <button type="button" data-tab="api">Robot API</button>
+              <button type="button" data-tab="skills">Skills <span id="n-skills" class="count">0</span></button>
+            </div>
+            <button id="harness-toggle" type="button" title="Show or hide">&minus;</button>
           </header>
-          <ul id="mem-list"></ul>
-          <form id="mem-add">
-            <input id="mem-text" placeholder="Add a note for the robot, e.g. never put fruit in the mug" autocomplete="off" />
-            <button>Add</button>
-          </form>
+          <div class="pane" id="pane-tools"></div>
+          <pre class="pane" id="pane-api" hidden></pre>
+          <div class="pane" id="pane-skills" hidden></div>
         </section>
       </div>
       <div id="toast" hidden></div>
@@ -40,7 +41,6 @@
         <label>Scene <select id="scene"></select></label>
       </div>
       <div class="row">
-        <label>Method <select id="policy"></select></label>
         <label>Model <select id="model"></select></label>
       </div>
       <div class="row providers">
@@ -48,8 +48,9 @@
         <button id="ollama-use" type="button" title="Models from Ollama on this computer, including cloud models after ollama signin">Use local Ollama</button>
       </div>
       <p id="model-note" hidden></p>
-      <p id="blurb"></p>
-      <details id="differs" hidden><summary>Differences from the paper</summary><ul></ul></details>
+      <p id="blurb">The paper's agentic policy: each turn the model calls one tool and reads what it returns.
+        The panel on the scene shows its tools.</p>
+      <label class="check"><input type="checkbox" id="skills" /> Save skills <span>the model can save code as a new tool for later tasks</span></label>
       <form id="task-form">
         <input id="task" placeholder="put the red cube on the blue cube" autocomplete="off" />
         <button>Run</button>

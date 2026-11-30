@@ -9,11 +9,13 @@ lists with .to_py() and objects with attributes.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
+ORIENT_WEIGHT = 0.02      # IK error per radian of orientation error (m/rad); same in sim_host.js
 GEOM_TYPES = ["plane", "hfield", "sphere", "capsule", "ellipsoid", "cylinder", "box", "mesh"]
 
 
@@ -57,7 +59,12 @@ class SimHost:
         self.assets[path] = bytes(data)
 
     def compile(self, path: str) -> O:
-        self.model = mujoco.MjModel.from_xml_string(self.assets[path].decode(), self.assets)
+        # the mujoco package matches asset files by base name, and robots share names (base_link.stl), so pass
+        # only the files of the robots this scene uses (the browser's file system keys on full paths)
+        xmls = {k: v for k, v in self.assets.items() if k.endswith(".xml")}
+        used = set(re.findall(r'robots/([^/"]+)/', "".join(v.decode(errors="ignore") for v in xmls.values())))
+        assets = {**xmls, **{k: v for k, v in self.assets.items() if k.split("/")[1:2] and k.split("/")[1] in used}}
+        self.model = mujoco.MjModel.from_xml_string(self.assets[path].decode(), assets)
         self.data = mujoco.MjData(self.model)
         self.kin = mujoco.MjData(self.model)          # physics-free copy for IK
         mujoco.mj_forward(self.model, self.data)
@@ -175,7 +182,8 @@ class SimHost:
             ep = np.array(pos, dtype=float) - kin.site_xpos[site_id]
             cq = np.array(_mat2quat(kin.site_xmat[site_id]))
             eo = _quat_err(tq, cq) if tq is not None else None
-            e = np.linalg.norm(ep) + (0.05 * (1 - abs(float(np.dot(tq, cq)))) if tq is not None else 0)
+            # orientation counts 2 cm per radian, so a twisted grasp isn't taken for a good one
+            e = np.linalg.norm(ep) + (ORIENT_WEIGHT * 2 * np.arccos(min(1.0, abs(float(np.dot(tq, cq))))) if tq is not None else 0)
             if e < err:
                 err, best = e, [float(kin.qpos[j.qadr]) for j in joints]
             if it == iters or (np.linalg.norm(ep) < 1e-4 and (eo is None or np.linalg.norm(eo) < 1e-3)):

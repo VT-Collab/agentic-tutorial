@@ -1,0 +1,32 @@
+{
+ "menagerie_commit": "370c43965323",
+ "xml": [
+  "tidybot.xml"
+ ],
+ "faces": 2000,
+ "files": [
+  "LICENSE",
+  "README.md",
+  "assets/2f85/base.stl",
+  "assets/2f85/coupler.stl",
+  "assets/2f85/driver.stl",
+  "assets/2f85/follower.stl",
+  "assets/2f85/pad.stl",
+  "assets/2f85/silicone_pad.stl",
+  "assets/2f85/spring_link.stl",
+  "assets/base/arm_plate.stl",
+  "assets/base/body.stl",
+  "assets/base/bottom_plate.stl",
+  "assets/base/bumper.stl",
+  "assets/base/top_plate.stl",
+  "assets/gen3/base_link.stl",
+  "assets/gen3/bracelet_with_vision_link.stl",
+  "assets/gen3/forearm_link.stl",
+  "assets/gen3/half_arm_1_link.stl",
+  "assets/gen3/half_arm_2_link.stl",
+  "assets/gen3/shoulder_link.stl",
+  "assets/gen3/spherical_wrist_1_link.stl",
+  "assets/gen3/spherical_wrist_2_link.stl",
+  "tidybot.xml"
+ ]
+}

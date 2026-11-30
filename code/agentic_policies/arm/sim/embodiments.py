@@ -66,7 +66,52 @@ def _panda(prefix="panda/", pos=(-0.45, 0.0, 0.0), name="arm", rpy=(0.0, 0.0, 0.
         home=(0.0, -0.4, 0.0, -2.2, 0.0, 1.8, 0.785))       # same as the PyBullet showcase
 
 
+def _piper(side: str, robot: int, home=None) -> Arm:
+    return Arm(name=side, robot=robot, joints=[f"joint{i}" for i in range(1, 7)], actuators=[f"joint{i}" for i in range(1, 7)],
+               hand="link6", tcp=(0.0, 0.0, 0.12), fingers=["link7", "link8"], gripper_actuator="gripper",
+               open_ctrl=0.035, closed_ctrl=0.0, finger_joints=["joint7"], finger_open=0.035, finger_closed=0.0,
+               max_width=0.07, home=home)
+
+
+def _yam(side: str, robot: int, home=None) -> Arm:
+    return Arm(name=side, robot=robot, joints=[f"joint{i}" for i in range(1, 7)], actuators=[f"joint{i}" for i in range(1, 7)],
+               hand="link_6", tcp=(0.0, -0.042, 0.14), fingers=["lf_down", "rf_down"],
+               gripper_actuator="gripper", open_ctrl=0.038, closed_ctrl=0.0, finger_joints=["left_finger"],
+               finger_open=0.038, finger_closed=0.0, max_width=0.076, home=home)
+
+
+def _aloha(side: str, robot: int, home=None) -> Arm:
+    n = ["waist", "shoulder", "elbow", "forearm_roll", "wrist_angle", "wrist_rotate"]
+    return Arm(name=side, robot=robot, joints=[f"{side}/{j}" for j in n], actuators=[f"{side}/{j}" for j in n],
+               hand=f"{side}/gripper_base", tcp=(0.0, 0.0, 0.096),
+               fingers=[f"{side}/left_finger_link", f"{side}/right_finger_link"], gripper_actuator=f"{side}/gripper",
+               open_ctrl=0.037, closed_ctrl=0.002, finger_joints=[f"{side}/left_finger"], finger_open=0.037,
+               finger_closed=0.002, max_width=0.074, home=home)
+
+
+# tool point 0.2-0.25 m from the base toward the table centre, 0.15-0.18 m up, pointing down (IK, random starts)
+HOMES: dict[str, dict[str, tuple]] = {
+    "piper": {"left": (-0.754, 1.433, -1.06, 0.0, 1.22, 0.0), "right": (0.731, 1.423, -1.065, 0.017, 1.22, 0.0)},
+    "yam": {"left": (-0.811, 1.316, 1.347, -1.571, -0.027, 1.568), "right": (0.794, 1.329, 1.358, -1.571, 0.0, 1.571)},
+    "aloha": {"left": (0.037, -0.51, 0.702, -0.001, 1.379, -1.571), "right": (-0.045, -0.51, 0.702, -0.001, 1.379, -1.571)},
+}
+
 _r, _a = _panda()
 EMBODIMENTS = {
     "panda": Embodiment("panda", "Franka Panda", robots=[_r], arms=[_a]),
+    "piper": Embodiment(
+        "piper", "AgileX Piper (bimanual)", kind="bimanual",
+        robots=[Robot("agilex_piper", "piper.xml", "base_link", "left/", (-0.25, 0.28, 0.0)),
+                Robot("agilex_piper", "piper.xml", "base_link", "right/", (-0.25, -0.28, 0.0))],
+        arms=[_piper("left", 0, HOMES.get("piper", {}).get("left")), _piper("right", 1, HOMES.get("piper", {}).get("right"))]),
+    "yam": Embodiment(
+        "yam", "I2RT YAM (bimanual)", kind="bimanual",
+        robots=[Robot("i2rt_yam", "yam.xml", "arm", "left/", (-0.25, 0.305, 0.0)),
+                Robot("i2rt_yam", "yam.xml", "arm", "right/", (-0.25, -0.305, 0.0))],
+        arms=[_yam("left", 0, HOMES.get("yam", {}).get("left")), _yam("right", 1, HOMES.get("yam", {}).get("right"))]),
+    "aloha": Embodiment(       # ALOHA's own layout: the two arms face each other across the table
+        "aloha", "ALOHA (bimanual)", kind="bimanual",
+        robots=[Robot("aloha", "aloha.xml", "left/base_link", "aL/", key=None),
+                Robot("aloha", "aloha.xml", "right/base_link", "aR/", key=None)],
+        arms=[_aloha("left", 0, HOMES.get("aloha", {}).get("left")), _aloha("right", 1, HOMES.get("aloha", {}).get("right"))]),
 }

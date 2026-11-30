@@ -27,7 +27,6 @@ async function init() {
   config = await startWorker();
   fill($("scene"), config.scenes);
   fillRobots();
-  fill($("policy"), config.policies.map((p) => ({ ...p, label: p.planned ? `${p.label} (soon)` : p.label, disabled: p.planned })));
   gpu = await models.gpuInfo();
   try {
     await models.openrouter.finishSignIn();
@@ -35,8 +34,12 @@ async function init() {
     note(String(e.message || e));
   }
   await fillModels();
-  showBlurb();
+  $("skills").checked = load("skills") === "1";
+  send({ type: "use_skills", value: $("skills").checked });
 }
+
+function load(k) { try { return localStorage.getItem(`showcase:${k}`); } catch { return null; } }
+function save(k, v) { try { localStorage.setItem(`showcase:${k}`, v); } catch {} }
 
 function note(text) {
   $("model-note").hidden = !text;
@@ -122,15 +125,6 @@ function fillRobots() {
   if (scene.embodiments.includes(keep)) $("embodiment").value = keep;
 }
 
-function showBlurb() {
-  const p = config.policies.find((x) => x.name === $("policy").value);
-  $("blurb").textContent = p ? p.blurb : "";
-  const notes = p?.differs || [];
-  $("differs").hidden = !notes.length;
-  $("differs").querySelector("ul").replaceChildren(...notes.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
-  $("model").disabled = p && !p.uses_llm;
-}
-
 function startWorker() {
   return new Promise((resolve) => {
     worker = new Worker(new URL("./mj/worker.js", import.meta.url), { type: "module" });
@@ -184,8 +178,7 @@ function handle(m) {
     case "review": showReview(m.subject, m.timeout_s); break;
     case "ask": showReview(m.question, null); break;
     case "review_end": hideReview(); break;
-    case "memory": showMemory(m.entries || []); break;
-    case "memory_used": flashMemory(m.ids); break;
+    case "tools": showTools(m); break;
   }
 }
 
@@ -374,84 +367,56 @@ function hideReview() {
   $("review").hidden = true;
 }
 
-// --- memory panel: see, filter, edit, delete and add what the robot remembers ----------------------
-const KIND = { note: "your note", feedback: "correction", lesson: "lesson", skill: "skill", constraint: "constraint" };
-let memEntries = [];
+// --- the harness panel: what the model reads (tools), the robot API its code calls, and the saved skills ---
+let harness = { tools: [], skills: [] };
 
-function showMemory(entries) {
-  const grew = entries.length > memEntries.length;
-  memEntries = entries;
-  $("mem-count").textContent = entries.length;
-  renderMemory();
-  if (grew) $("mem").classList.remove("collapsed");
+function showTools(m) {
+  const grew = (m.skills || []).length > harness.skills.length;
+  harness = m;
+  $("n-tools").textContent = m.tools.length;
+  $("n-skills").textContent = m.skills.length;
+  const tools = $("pane-tools");
+  tools.replaceChildren(...m.tools.map((t) => {
+    const params = Object.entries(t.parameters?.properties || {});
+    const d = document.createElement("details");
+    d.className = "tool" + (m.skills.some((k) => k.name === t.name) ? " skill" : "");
+    d.innerHTML = '<summary><code class="sig"></code></summary><p class="desc"></p><ul class="args"></ul>';
+    d.querySelector(".sig").textContent = `${t.name}(${params.map(([n]) => n).join(", ")})`;
+    d.querySelector(".desc").textContent = t.description;
+    d.querySelector(".args").replaceChildren(...params.map(([n, p]) => Object.assign(document.createElement("li"),
+      { textContent: `${n} (${p.type})${p.description ? ": " + p.description : ""}` })));
+    return d;
+  }));
+  $("pane-api").textContent = m.api || "";
+  const skills = $("pane-skills");
+  if (!m.skills.length) {
+    skills.innerHTML = `<p class="empty">${m.use_skills ? "No skills yet. The model saves code that worked as a skill, and it becomes a tool."
+      : "Saving skills is off. Turn on \u201cSave skills\u201d to let the model save code as new tools."}</p>`;
+  } else {
+    skills.replaceChildren(...m.skills.map((k) => {
+      const d = document.createElement("div");
+      d.className = "skill";
+      d.innerHTML = '<div class="meta"><code></code><button class="del" type="button" title="Delete this skill">&times;</button></div><p></p><details><summary>code</summary><pre></pre></details>';
+      d.querySelector("code").textContent = k.name;
+      d.querySelector("p").textContent = k.description;
+      d.querySelector("pre").textContent = k.code;
+      d.querySelector(".del").onclick = () => send({ type: "skill_delete", name: k.name });
+      return d;
+    }), Object.assign(document.createElement("button"), { type: "button", className: "forget", textContent: "Delete all skills",
+      onclick: () => { if (confirm("Delete every saved skill?")) send({ type: "forget" }); } }));
+  }
+  if (grew) { tab("skills"); toast("Skill saved"); }
 }
 
-function renderMemory() {
-  const q = $("mem-filter").value.trim().toLowerCase();
-  const list = $("mem-list");
-  list.innerHTML = "";
-  const shown = memEntries.filter((e) => !q || `${e.kind} ${e.key} ${e.value}`.toLowerCase().includes(q));
-  if (!shown.length) {
-    const li = document.createElement("li");
-    li.className = "empty";
-    li.textContent = memEntries.length ? "Nothing matches." : "Nothing yet. Corrections and saved skills show up here.";
-    list.append(li);
-  }
-  for (const e of shown) {
-    const li = document.createElement("li");
-    li.dataset.id = e.id;
-    li.className = `kind-${e.kind}`;
-    li.innerHTML = '<div class="meta"><span class="kind"></span><span class="key"></span><button class="del" title="Forget this">×</button></div><div class="value" title="Click to edit"></div>';
-    li.querySelector(".kind").textContent = KIND[e.kind] || e.kind;
-    li.querySelector(".key").textContent = e.key && e.key !== "GENERAL" ? e.key : "";
-    const value = li.querySelector(".value");
-    value.textContent = e.value;
-    // notes, corrections, lessons and constraints are text; skill files and DROC skills are code (delete only)
-    const editable = e.id.startsWith("sb:") || e.id.startsWith("droc:");
-    value.contentEditable = editable ? "plaintext-only" : "false";
-    value.title = editable ? "Click to edit" : "";
-    value.onkeydown = (ev) => {
-      if (ev.key === "Enter") { ev.preventDefault(); value.blur(); }
-      if (ev.key === "Escape") { value.textContent = e.value; value.blur(); }
-    };
-    value.onblur = () => {
-      const text = value.textContent.trim();
-      if (text && text !== e.value) send({ type: "memory_edit", id: e.id, text });
-      else value.textContent = e.value;
-    };
-    li.querySelector(".del").onclick = () => send({ type: "memory_delete", id: e.id });
-    if (e.code) {
-      const d = document.createElement("details");
-      d.innerHTML = "<summary>code</summary><pre></pre>";
-      d.querySelector("pre").textContent = e.code;
-      li.append(d);
-    }
-    list.append(li);
-  }
+function tab(name) {
+  for (const b of document.querySelectorAll("#harness .tabs button")) b.classList.toggle("on", b.dataset.tab === name);
+  for (const p of ["tools", "api", "skills"]) $(`pane-${p}`).hidden = p !== name;
+  $("harness").classList.remove("collapsed");
 }
+for (const b of document.querySelectorAll("#harness .tabs button")) b.onclick = () => tab(b.dataset.tab);
+$("harness-toggle").onclick = () => $("harness").classList.toggle("collapsed");
+$("skills").onchange = () => { save("skills", $("skills").checked ? "1" : "0"); send({ type: "use_skills", value: $("skills").checked }); };
 
-function flashMemory(ids) {
-  for (const id of ids || []) {
-    const li = $("mem-list").querySelector(`[data-id="${CSS.escape(id)}"]`);
-    if (!li) continue;
-    li.classList.remove("used");
-    void li.offsetWidth;              // restart the animation
-    li.classList.add("used");
-    li.scrollIntoView({ block: "nearest" });
-  }
-  if (ids?.length) toast(`Using ${ids.length} memor${ids.length === 1 ? "y" : "ies"}`);
-}
-
-$("mem-filter").oninput = renderMemory;
-$("mem-toggle").onclick = () => $("mem").classList.toggle("collapsed");
-$("mem-add").onsubmit = (e) => {
-  e.preventDefault();
-  const text = $("mem-text").value.trim();
-  if (text) send({ type: "memory_add", text });
-  $("mem-text").value = "";
-};
-
-$("policy").onchange = showBlurb;
 $("scene").onchange = () => {
   fillRobots();
   send({ type: "reset", embodiment: $("embodiment").value, scene: $("scene").value });
@@ -461,7 +426,7 @@ $("task-form").onsubmit = (e) => {
   e.preventDefault();
   const task = $("task").value.trim() || $("task").placeholder;
   const model = $("model").value, info = modelInfo.get(model) || {};
-  send({ type: "start", policy: $("policy").value, model, vision: !!info.vision, tools: !!info.tools, task });
+  send({ type: "start", model, skills: $("skills").checked, vision: !!info.vision, task });
 };
 $("interrupt").onclick = () => send({ type: "interrupt" });
 $("review-form").onsubmit = (e) => {
@@ -476,7 +441,6 @@ $("say-form").onsubmit = (e) => {
   if (text) send({ type: "say", text });
   $("say").value = "";
 };
-$("forget").onclick = () => { if (memEntries.length && confirm("Forget everything the robot has learned?")) send({ type: "forget" }); };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && running) send({ type: "interrupt" });
 });

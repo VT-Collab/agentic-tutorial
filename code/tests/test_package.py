@@ -42,8 +42,29 @@ def test_bad_tool_call_is_an_observation():
     assert policy.execute("not json").startswith("Error: ")
 
 
-def test_arm_episode_with_the_mock():
+def test_agentic_policy_with_the_mock_saves_and_reuses_a_skill():
     pytest.importorskip("mujoco")
     from agentic_policies.arm import run_arm
-    out = run_arm("put the red cube on the green cube", method="memo", model="mock", log=lambda s: None)
-    assert "on(red cube, green cube)" in out["relations"]
+    logs = []
+    first, second = run_arm(["put the red cube on the green cube", "put the blue cube on the red cube"],
+                            robot="yam", skills=True, log=logs.append)
+    assert "on(red cube, green cube)" in first["relations"] and first["skills"] == ["put_on"]
+    assert "on(blue cube, red cube)" in second["relations"]
+    assert any(l.startswith("tool: put_on(") for l in logs)        # the saved skill was called as a tool
+
+
+def test_agentic_policy_without_skills_saves_none():
+    pytest.importorskip("mujoco")
+    from agentic_policies.arm import run_arm
+    [out] = run_arm("put the red cube on the green cube", robot="aloha", log=lambda s: None)
+    assert "on(red cube, green cube)" in out["relations"] and out["skills"] == []
+
+
+@pytest.mark.parametrize("robot", ["panda", "piper", "yam", "aloha"])
+@pytest.mark.parametrize("scene,task,goal", [
+    ("cubes", "put the red cube on the green cube", "on(red cube, green cube)"),
+    ("sort", "put the orange block in the left bowl", "inside(orange block, left bowl)")])
+def test_every_robot_picks_and_places(robot, scene, task, goal):
+    pytest.importorskip("mujoco")
+    from agentic_policies.arm import run_arm
+    assert goal in run_arm(task, policy="scripted", robot=robot, scene=scene, log=lambda s: None)[0]["relations"]

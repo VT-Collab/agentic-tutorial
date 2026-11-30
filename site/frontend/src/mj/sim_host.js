@@ -1,6 +1,7 @@
 // The MuJoCo side of the browser showcase: compile scenes, step, IK, contacts, grasp welds, checkpoints,
 // and the geometry and poses the renderer draws. Python's World (py/sim/world.py) calls this for every
 // tight loop, so model code stays fast. Works wherever MuJoCo's WASM module loads: the worker, or Node.
+const ORIENT_WEIGHT = 0.02;     // IK error per radian of orientation error (m/rad)
 const GEOM_TYPES = ["plane", "hfield", "sphere", "capsule", "ellipsoid", "cylinder", "box", "mesh"];
 
 export function createHost(mj) {
@@ -103,7 +104,8 @@ export function createHost(mj) {
         const ep = [pos[0] - p[0], pos[1] - p[1], pos[2] - p[2]];
         const cq = mat2quat(kin.site_xmat, 9 * siteId);
         const eo = tq ? quatErr(tq, cq) : null;
-        const e = norm(ep) + (tq ? 0.05 * (1 - Math.abs(dot4(tq, cq))) : 0);
+        // orientation counts 2 cm per radian, so a twisted grasp isn't taken for a good one (same in host.py)
+        const e = norm(ep) + (tq ? ORIENT_WEIGHT * 2 * Math.acos(Math.min(1, Math.abs(dot4(tq, cq)))) : 0);
         if (e < err) { err = e; best = joints.map((j) => kin.qpos[j.qadr]); }
         if (it === iters || (norm(ep) < 1e-4 && (!eo || norm(eo) < 1e-3))) break;
         mj.mj_jacSite(model, kin, jacp, jacr, siteId);

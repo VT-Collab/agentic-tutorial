@@ -1,1 +1,1 @@
-{"robots": ["franka_emika_panda"]}
+{"robots": ["franka_emika_panda", "agilex_piper", "i2rt_yam", "aloha", "unitree_g1", "stanford_tidybot"]}

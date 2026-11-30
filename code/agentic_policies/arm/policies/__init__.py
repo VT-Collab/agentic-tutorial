@@ -1,9 +1,4 @@
-from .droc import Droc
-from .memo import Memo
+from .agentic import Agentic
 from .scripted import Scripted
-from .trajgen import TrajGen
 
-POLICIES = {p.name: p for p in (Memo, Droc, TrajGen, Scripted)}
-
-# listed in the UI as "coming soon" until implemented
-PLANNED: dict[str, tuple[str, str]] = {}
+POLICIES = {p.name: p for p in (Agentic, Scripted)}     # scripted: a fixed pick-and-place, for tests

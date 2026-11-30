@@ -2,7 +2,7 @@
 
     from agentic_policies import AgenticPolicy, make_model, tool_schema
     from agentic_policies.pusht import PushT          # the paper's running example (pip extra: pusht)
-    from agentic_policies.arm import run_arm          # a MuJoCo Panda with MEMO, DROC, TrajGen (pip extra: arm)
+    from agentic_policies.arm import run_arm          # the agentic policy on robot arms in MuJoCo (pip extra: arm)
 """
 
 from .models import make_model

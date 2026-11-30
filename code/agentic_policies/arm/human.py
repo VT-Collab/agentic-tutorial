@@ -13,7 +13,7 @@ from .sim.world import World
 class Human:
     def __init__(self, world: World, inbox, emit: Callable[[dict], None], side: Callable[[dict], bool] | None = None):
         self.world, self.inbox, self.emit = world, inbox, emit
-        self.side = side or (lambda m: False)   # e.g. memory edits, applied at once even mid-episode
+        self.side = side or (lambda m: False)   # e.g. skill edits, applied at once even mid-episode
         self.notes: list[str] = []      # free text sent while the robot was busy
         self.deferred: list[dict] = []  # non-human commands that arrived mid-episode
 

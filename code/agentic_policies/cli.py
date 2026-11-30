@@ -19,13 +19,15 @@ def main(argv=None) -> None:
     t.add_argument("--budget", type=int, default=25, help="model decisions per episode")
     t.add_argument("--gif", help="save the episode as a GIF")
 
-    a = sub.add_parser("arm", help="a MuJoCo Panda with MEMO, DROC, TrajGen (the site's showcase)")
-    a.add_argument("task", nargs="?", default="put the red cube on the green cube")
-    a.add_argument("--method", default="memo", help="memo, droc, trajgen or scripted")
+    a = sub.add_parser("arm", help="the site's showcase: an agentic policy on robot arms in MuJoCo")
+    a.add_argument("tasks", nargs="*", default=["put the red cube on the green cube"],
+                   help="one or more tasks, run in one session (skills saved in one are tools in the next)")
     a.add_argument("--model", default="mock", help=MODELS)
+    a.add_argument("--robot", default="panda", help="panda, piper, yam or aloha")
     a.add_argument("--scene", default="cubes", help="cubes or sort")
+    a.add_argument("--skills", action="store_true", help="let the model save skills")
     a.add_argument("--viewer", action="store_true", help="watch in MuJoCo's viewer")
-    a.add_argument("--interactive", action="store_true", help="type corrections; an empty line approves")
+    a.add_argument("--interactive", action="store_true", help="type corrections and answers")
 
     args = p.parse_args(argv)
     if args.cmd == "pusht":
@@ -34,7 +36,7 @@ def main(argv=None) -> None:
         PushT(seed=args.seed, variant=args.variant).run(make_model(args.model), budget=args.budget, gif=args.gif)
     else:
         from .arm import run_arm
-        run_arm(args.task, method=args.method, model=args.model, scene=args.scene, viewer=args.viewer,
+        run_arm(args.tasks, model=args.model, robot=args.robot, scene=args.scene, skills=args.skills, viewer=args.viewer,
                 interactive=args.interactive)
 
 

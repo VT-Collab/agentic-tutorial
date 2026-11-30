@@ -1,8 +1,7 @@
-"""One visitor's showcase session in the browser: the world, memory, and episodes.
+"""One showcase session: the world, the saved skills, and episodes of the agentic policy.
 
-The page calls receive(msg) for everything it sends. An episode runs as an asyncio task, so stops,
-corrections and approvals keep arriving while the model thinks. (Browser counterpart of the backend's
-worker.py.)
+The page (or arm/run.py) calls receive(msg) for everything it sends. An episode runs as an asyncio task, so
+stops, corrections and answers keep arriving while the model thinks.
 """
 
 from __future__ import annotations
@@ -11,11 +10,11 @@ import asyncio
 import queue
 import traceback
 
-from . import memory as mem
 from .errors import Interrupted, Stopped
 from .human import Human
 from .llm.client import available_models, make_llm
 from .policies import POLICIES
+from .policies.agentic import announce, make_tools, skills_of
 from .policies.base import Context
 from .sim.embodiments import EMBODIMENTS
 from .sim.robot_api import RobotAPI
@@ -42,7 +41,7 @@ class Session:
     def __init__(self, emit):
         self.emit = emit
         self.inbox: queue.Queue = queue.Queue()
-        self.memory: dict = {}
+        self.memory: dict = {"skills": {}, "_use_skills": False}    # long-term memory h_0: the saved skills
         self.world: World | None = None
         self.human: Human | None = None
         self.task: asyncio.Task | None = None
@@ -51,10 +50,9 @@ class Session:
     # --- page -> session ---------------------------------------------------------------------------
     def config(self) -> dict:
         return {
-            "embodiments": [{"name": e.name, "label": e.label} for e in EMBODIMENTS.values()],
+            "embodiments": [{"name": e.name, "label": e.label, "robots": sorted({r.dir for r in e.robots})}
+                            for e in EMBODIMENTS.values()],
             "scenes": [{"name": k, "label": SCENES[k]["label"], "embodiments": embs} for k, embs in scenes().items()],
-            "policies": [{"name": p.name, "label": p.label, "blurb": p.blurb, "uses_llm": p.uses_llm,
-                          "differs": list(p.differs)} for p in POLICIES.values()],
             "models": available_models(),
         }
 
@@ -69,33 +67,40 @@ class Session:
                 self.inbox.put(msg)
             elif kind == "say" and self.human:
                 self.human.notes.append(msg.get("text", ""))     # a correction while idle: keep it for the next task
-        elif self._memory_message(msg):
+        elif self._skills_message(msg):
             pass
         elif self.running():
             self.emit({"type": "log", "role": "system", "text": "Busy: stop the current episode first."})
         elif kind == "reset":
             self.build(msg.get("embodiment", "panda"), msg.get("scene", "cubes"))
-        elif kind == "forget":
-            self.memory.clear()
-            self.emit({"type": "memory", "entries": []})
         elif kind == "start":
             self.task = asyncio.ensure_future(self.run_episode(msg))
 
     def running(self) -> bool:
         return self.task is not None and not self.task.done()
 
-    def _memory_message(self, m: dict) -> bool:
+    def _skills_message(self, m: dict) -> bool:
+        """Turn skill saving on or off, delete a skill, or forget them all; then show the tools again."""
         kind = m.get("type")
-        if kind == "memory_add":
-            mem.add_note(self.memory, m.get("text", ""))
-        elif kind == "memory_edit":
-            mem.edit(self.memory, str(m.get("id", "")), m.get("text", ""))
-        elif kind == "memory_delete":
-            mem.edit(self.memory, str(m.get("id", "")), None)
+        if kind == "use_skills":
+            self.memory["_use_skills"] = bool(m.get("value"))
+        elif kind == "skill_delete":
+            self.memory["skills"].pop(str(m.get("name", "")), None)
+        elif kind == "forget":
+            self.memory["skills"].clear()
         else:
             return False
-        self.emit({"type": "memory", "entries": mem.view(self.memory)})
+        if not self.running():
+            self.show_tools()
         return True
+
+    def show_tools(self) -> None:
+        ctx = self._context(None)
+        announce(ctx, make_tools(ctx, ctx.namespace(), self.memory["_use_skills"]), self.memory["_use_skills"])
+
+    def _context(self, llm) -> Context:
+        return Context(world=self.world, robot=RobotAPI(self.world), human=self.human, llm=llm, emit=self.emit,
+                       review_s=None, memory=self.memory)
 
     # --- world --------------------------------------------------------------------------------------
     def _on_step(self) -> None:
@@ -114,25 +119,25 @@ class Session:
         if embodiment not in scenes()[scene]:
             embodiment = scenes()[scene][0]
         self.world = World(embodiment, scene, publish=self.emit, on_step=self._on_step)
-        self.human = Human(self.world, self.inbox, self.emit, side=self._memory_message)
+        self.human = Human(self.world, self.inbox, self.emit, side=self._skills_message)
         self.emit(self.world.scene_msg())
-        self.emit({"type": "memory", "entries": mem.view(self.memory)})
+        self.show_tools()
         self.emit({"type": "status", "state": "idle"})
 
     # --- episodes -----------------------------------------------------------------------------------
     async def run_episode(self, msg: dict) -> None:
-        world, human, emit = self.world, self.human, self.emit
-        policy_cls = POLICIES.get(msg.get("policy", ""))
+        world, emit = self.world, self.emit
+        policy_cls = POLICIES.get(msg.get("policy") or "agentic")
         task = (msg.get("task") or "").strip()[:500]
         if policy_cls is None or not task:
-            emit({"type": "log", "role": "system", "text": "Pick a method and enter a task."})
+            emit({"type": "log", "role": "system", "text": "Enter a task."})
             return
-        model = make_llm(msg.get("model")).name     # the page's own models plus OpenRouter and Ollama ones
-        review_s = msg.get("review_s", 5)
+        if "skills" in msg:
+            self.memory["_use_skills"] = bool(msg["skills"])
+        llm = make_llm(msg.get("model"))
         self._stop = self._interrupt = False
-        ctx = Context(world=world, robot=RobotAPI(world), human=human, llm=make_llm(model), emit=emit,
-                      review_s=None if review_s in (None, 0) else float(review_s), memory=self.memory)
-        label = policy_cls.label + (f" with {model}" if policy_cls.uses_llm else "")
+        ctx = self._context(llm)
+        label = policy_cls.label + (f" with {llm.name}" if policy_cls.uses_llm else "")
         emit({"type": "episode", "task": task, "policy": policy_cls.name})
         ctx.log("system", f"{label}: {task}")
         try:
@@ -140,7 +145,7 @@ class Session:
             ctx.status("done")
         except Interrupted:
             world.hold()
-            ctx.log("system", "Stopped. This method has no handler for interrupts here.")
+            ctx.log("system", "Stopped.")
             ctx.status("idle")
         except Stopped:
             world.hold()
@@ -153,3 +158,6 @@ class Session:
             ctx.status("error", str(e)[:200])
         finally:
             self._stop = self._interrupt = False
+
+
+__all__ = ["Session", "scenes", "skills_of"]

@@ -28,4 +28,4 @@ Source = "https://github.com/VT-Collab/agentic-tutorial"
 include = ["agentic_policies*"]
 
 [tool.setuptools.package-data]
-agentic_policies = ["arm/prompts/*.md", "arm/assets/mujoco/**/*"]
+agentic_policies = ["arm/assets/mujoco/**/*"]

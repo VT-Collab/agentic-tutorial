@@ -3,8 +3,6 @@ from __future__ import annotations
 import base64
 
 from dataclasses import dataclass, field
-from pathlib import Path
-from string import Template
 from typing import Callable
 
 from ..human import Human
@@ -12,13 +10,6 @@ from ..llm.client import LLM
 from ..sim.robot_api import API_DOC, RobotAPI
 from ..sim.sandbox import make_namespace, run_code, strip_fences
 from ..sim.world import World
-
-PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
-
-
-def prompt(name: str, **kw) -> str:
-    return Template((PROMPTS / f"{name}.md").read_text()).safe_substitute(**kw)
-
 
 def describe(o: dict) -> str:
     """One line per thing in the scene, shared by every method's prompts."""
@@ -36,7 +27,7 @@ class Context:
     llm: LLM
     emit: Callable[[dict], None]
     review_s: float | None = 5.0
-    memory: dict = field(default_factory=dict)   # per-session, survives across tasks
+    memory: dict = field(default_factory=dict)   # per-session long-term memory: the saved skills
 
     def log(self, role: str, text: str) -> None:
         self.emit({"type": "log", "role": role, "text": text})
@@ -59,13 +50,6 @@ class Context:
             {"type": "stream", "id": sid, "kind": kind, "delta": text}))
         self.emit({"type": "stream_end", "id": sid, "text": reply})
         return reply
-
-    def emit_memory(self, used: list[str] | None = None) -> None:
-        """Send the memory panel its entries; `used` flashes the ones just retrieved."""
-        from .. import memory as mem
-        self.emit({"type": "memory", "entries": mem.view(self.memory)})
-        if used:
-            self.emit({"type": "memory_used", "ids": used})
 
     def stream_start(self) -> str:
         """Live bubble on the site; the final text arrives with stream_end (so non-streaming models still show)."""
@@ -105,12 +89,10 @@ class Policy:
     name = "base"
     label = "Base"
     blurb = ""
-    differs: tuple[str, ...] = ()   # how this port differs from the original method, shown on the site
     uses_llm = True
-    heavy = False    # runs a separate agent process; limited by MAX_AGENTIC
 
     def run(self, task: str, ctx: Context) -> None:
         raise NotImplementedError
 
 
-__all__ = ["Context", "Policy", "prompt", "strip_fences", "API_DOC"]
+__all__ = ["Context", "Policy", "strip_fences", "API_DOC"]

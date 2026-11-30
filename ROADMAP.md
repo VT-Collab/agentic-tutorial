@@ -34,6 +34,28 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## More robots in the MuJoCo showcase (2026-11-30)
+Ben picked: bimanual (Piper x2, YAM x2, ALOHA) and G1 + mobile kitchen. Each robot: vendored from Menagerie
+@370c43965323 (licenses ok), an Embodiment, and a scripted pick-and-place test (cubes and sort) locally
+(code/tests) before the site. Same code in the browser and the package.
+- [x] Vendored agilex_piper, i2rt_yam, aloha, unitree_g1, stanford_tidybot (~19 MB; the worker should fetch per robot)
+- [x] Bimanual Piper, YAM, ALOHA: scripted pick-and-place passes in cubes and sort (code/tests, 18 pass). Fixes that
+      also help the Panda and the browser: stiff arm actuators (kp 1500, dampratio 1; Menagerie kp 10-80 lagged
+      2-3 cm), slow straight-down approach (0.1 m/s), IK continues along a path (no seed search unless > 2 cm),
+      IK error counts orientation (0.02 m/rad, host.py and sim_host.js), best_down_quat keeps the nearer flip,
+      robot root position from the compiled model, XML includes inlined, host passes only used robots' meshes
+- [x] Showcase = the paper's agentic policy only (arm/policies/agentic.py): tools get_scene, move_to, top_grasp,
+      open/close_gripper, execute(code), ask_human, done, stop; "Save skills" adds save_skill and every saved skill
+      becomes a tool (and a function in execute). Tool calls in Qwen's text format, parsed like the paper's runtime.
+      The scene's panel shows Tools / Robot API / Skills (delete one or all). MEMO, DROC, TrajGen, the skillbook and
+      the MEMO-agentic tools removed from the package and the site; scripted kept for tests. CLI: --skills, several
+      tasks per session. Mock plays the policy (execute, save_skill, reuse). Worker fetches robot files per robot.
+      Tests 19 pass; browser: YAM saved put_on in task 1 and called it as a tool in task 2.
+- [ ] G1 with hands at the table (grasp: weld when the hand closes on the object, as the PyBullet version did)
+- [ ] Kitchen in MuJoCo (port site/backend kitchen.py from ex-arc: units with hinges/drawers, YCB objects) +
+      TidyBot (mobile base + Kinova + Robotiq) + G1; go_to / move_base; open_unit
+- [ ] Site: robot picker, scenes; rebuild docs; Pages-style test; screenshots for the paper
+
 ## main = static site + Python package (2026-11-30)
 `code/` is a pip package, `agentic-policies` (import agentic_policies), linked from the homepage.
 - [x] Browser engine moved to code/agentic_policies/arm; robot files to arm/assets/mujoco; the site loads both from

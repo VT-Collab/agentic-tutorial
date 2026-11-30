@@ -1,4 +1,4 @@
-"""A MuJoCo Panda at a table with MEMO, DROC, TrajGen and a scripted baseline: the site's showcase.
+"""Robot arms at a table in MuJoCo with the paper's agentic policy: the site's showcase.
 The same code runs in the browser (Pyodide, site/frontend/src/mj) and here (sim/host.py on mujoco)."""
 
 
