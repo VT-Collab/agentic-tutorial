@@ -99,12 +99,13 @@ form { display: flex; gap: 6px; margin: 0; }
 #harness .count { display: inline-block; min-width: 1.5em; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; font-weight: normal; text-align: center; }
 #harness-toggle { border: 0; background: none; font-size: 18px; color: var(--muted); cursor: pointer; padding: 0 6px; }
 #harness .pane { margin: 0; padding: 8px 10px; overflow-y: auto; flex: 1; font-size: 13px; }
-#pane-api { white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: #333; }
-#pane-tools .tool { border-bottom: 1px solid var(--line); padding: 4px 0; }
-#pane-tools .tool summary { cursor: pointer; }
-#pane-tools .tool.skill .sig { color: #2f5fa8; }
-#pane-tools .sig { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
-#pane-tools .desc { margin: 4px 0 2px; color: #444; white-space: pre-wrap; }
+#harness .tool { border-bottom: 1px solid var(--line); padding: 4px 0; }
+#harness .tool summary { cursor: pointer; }
+#harness .tool.skill .sig { color: #2f5fa8; }
+#harness .sig { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+#harness .desc { margin: 4px 0 2px; color: #444; white-space: pre-wrap; }
+#pane-api .api-note { margin: 8px 0 4px; color: var(--muted); }
+#pane-api .api-note:first-child { margin-top: 0; }
 #pane-tools .args { margin: 0 0 4px; padding-left: 18px; color: var(--muted); }
 #pane-skills .skill { border: 1px solid var(--line); border-left: 4px solid #4a78c0; border-radius: 6px; padding: 5px 8px; margin-bottom: 6px; }
 #pane-skills .meta { display: flex; align-items: center; }
@@ -137,3 +138,10 @@ form { display: flex; gap: 6px; margin: 0; }
 .msg.code .more { color: #f0b860; }
 .providers button { flex: 1; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
 #model-note { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+
+#fail { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(20, 20, 20, 0.55); padding: 16px; }
+#fail[hidden] { display: none; }
+#fail .box { max-width: 520px; background: #e9e9e9; border: 1px solid #c9c9c9; border-radius: 10px; padding: 20px 24px; }
+#fail h2 { margin: 0 0 8px; font-size: 20px; color: #b3261e; }
+#fail #fail-why { margin: 0 0 10px; color: #b3261e; }
+#fail p { margin: 0; color: #333; line-height: 1.4; }

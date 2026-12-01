@@ -5,16 +5,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Showcase · Agentic Policies</title>
-  <script type="module" crossorigin src="/agentic-tutorial/assets/showcase-EeFIa109.js"></script>
+  <script type="module" crossorigin src="/agentic-tutorial/assets/showcase-C5Do4xFZ.js"></script>
   <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/modulepreload-polyfill-B5Qt9EMX.js">
-  <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/models-lEHK-GS0.js">
-  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/showcase-CBYclAjB.css">
+  <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/models-C5_Q6oGX.js">
+  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/showcase-CS870OF3.css">
 </head>
 <body>
   <main>
     <section id="view">
       <canvas id="canvas"></canvas>
-      <div id="status"></div>
+      <div id="status">Loading the simulator&hellip;</div>
       <div id="hud">
         <div id="relations"></div>
         <button id="interrupt" hidden>Stop &amp; correct</button>
@@ -28,11 +28,19 @@
             <button id="harness-toggle" type="button" title="Show or hide">&minus;</button>
           </header>
           <div class="pane" id="pane-tools"></div>
-          <pre class="pane" id="pane-api" hidden></pre>
+          <div class="pane" id="pane-api" hidden></div>
           <div class="pane" id="pane-skills" hidden></div>
         </section>
       </div>
       <div id="toast" hidden></div>
+      <div id="fail" hidden>
+        <div class="box">
+          <h2>The showcase can't start in this browser</h2>
+          <p id="fail-why"></p>
+          <p>It needs WebGL 2 (hardware acceleration on), WebAssembly and module workers, and it loads Python and
+            MuJoCo from cdn.jsdelivr.net. Recent Chrome, Edge, Firefox and Safari work.</p>
+        </div>
+      </div>
     </section>
     <aside>
       <h1><a href="../" class="home">Agentic Policies</a></h1>

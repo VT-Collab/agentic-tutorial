@@ -69,8 +69,10 @@ async function loadWebLLM(name, spec, g, onProgress, opts) {
     const engine = await CreateWebWorkerMLCEngine(worker, spec.ids[g.f16 ? 0 : 1], {
       initProgressCallback: (r) => onProgress({ progress: r.progress || 0, text: webllmText(name, r) }),
     }, opts.context ? { context_window_size: opts.context } : undefined);
+    let queue = Promise.resolve();       // one generation at a time: overlapping ones share GPU buffers
+    const one = (job) => { const run = queue.then(job); queue = run.catch(() => {}); return run; };
     return {
-      async chat(req) {
+      chat: (req) => one(async () => {
         const r = await engine.chat.completions.create({
           messages: req.messages, max_tokens: req.max_tokens, temperature: req.temperature, top_p: req.top_p,
           ...(req.seed != null && { seed: req.seed }),
@@ -78,7 +80,7 @@ async function loadWebLLM(name, spec, g, onProgress, opts) {
         });
         // with thinking off, Qwen's reply starts with an empty think block; transformers drops it too
         return (r.choices[0].message.content || "").replace(/^\s*<think>\s*<\/think>\s*/, "");
-      },
+      }),
       async stream(req, onChunk, signal) {
         if (req.tools?.length) throw new Error(`${name} on this page can't call tools. Pick an OpenRouter or Ollama model.`);
         const chunks = await engine.chat.completions.create({
@@ -105,6 +107,7 @@ async function loadWebLLM(name, spec, g, onProgress, opts) {
         }
       },
       stop: () => engine.interruptGenerate(),
+      dispose: () => { try { engine.unload(); } catch {} worker.terminate(); },
     };
   } catch (err) {
     worker.terminate();
@@ -290,10 +293,29 @@ export async function stream(req, onChunk, { signal, onProgress } = {}) {
   onChunk({ choices: [{ index: 0, delta: { content: await engine.chat(req) }, finish_reason: "stop" }] });
 }
 
+// The GPU can drop a model mid-reply (memory pressure, a driver reset): WebGPU then fails with "Buffer unmapped"
+// or "device lost". The weights are in the browser cache, so reload and try the request once more.
+const gpuLost = (err) => /buffer unmapped|device.{0,12}lost|lost.{0,12}device|mapAsync/i.test(String(err?.message || err));
+
+function drop(name) {
+  engines[name]?.dispose?.();
+  delete engines[name];
+  delete loading[name];
+}
+
 export async function chat(req, onProgress) {
   if (!remote(req.model)) {
-    const engine = await load(req.model, onProgress, { context: req.context });
-    return engine.chat(req);
+    for (let attempt = 0; ; attempt++) {
+      const engine = await load(req.model, onProgress, { context: req.context });
+      try {
+        return await engine.chat(req);
+      } catch (err) {
+        if (!gpuLost(err)) throw err;
+        if (attempt > 0) throw new Error(`The GPU dropped ${req.model} again; it may be short of memory. Close other tabs, or pick an OpenRouter or Ollama model.`);
+        onProgress?.({ progress: 0, text: `The GPU dropped ${req.model}. Reloading it…` });
+        drop(req.model);
+      }
+    }
   }
   let text = "";
   await streamRemote(req, (c) => { text += c.choices?.[0]?.delta?.content || ""; });

@@ -34,7 +34,12 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
-## Paper figures (planned 2026-11-30; make them after the showcase is finished)
+## Paper figures (planned 2026-11-30; made 2026-11-30)
+- [x] Four figures as SVG + PDF (Palatino embedded) in claude_work/paper_figures (make_figs.py, from the GPU traces
+      copied to data/ and showcase screenshots in img/); Overleaf layout in claude_work/for_overleaf;
+      claude_work/paste_guide.md has the figure environments, captions, the site link and the Section 6 typos.
+- [ ] Ben pastes and checks; the remaining text edits below (GPU, docstring claims, 63 of 72, Code/ docstrings,
+      load_memory) are not drafted yet
 Ben: all four figures, short captions, keep a paste guide (claude_work/paste_guide.md) of every insertion and text
 change; he edits the .tex himself. Figures as editable SVG (Palatino, orange accent) + PDF for LaTeX.
 1. fig:front (Introduction cites it; undefined in the .tex): Push-T seed 0 start, labelled robot / T-block / goal;

@@ -2,7 +2,20 @@ import { Viewer } from "./viewer.js";
 import * as models from "./tutorial/models.js";
 
 const $ = (id) => document.getElementById(id);
-const viewer = new Viewer($("canvas"));
+let ready = false;
+
+// Anything that stops the page from starting shows up here instead of leaving an empty page.
+function fail(why) {
+  $("fail-why").textContent = why;
+  $("fail").hidden = false;
+}
+addEventListener("error", (e) => { if (!ready) fail(e.message || String(e.error)); });
+addEventListener("unhandledrejection", (e) => { if (!ready) fail(String(e.reason?.message || e.reason)); });
+
+function webgl2() {
+  try { return !!document.createElement("canvas").getContext("webgl2"); } catch { return false; }
+}
+const viewer = webgl2() ? new Viewer($("canvas")) : null;
 // Everything runs in this browser: MuJoCo and the methods in a worker (src/mj/worker.js), models on the page.
 let worker = null;
 let config = null;
@@ -24,7 +37,10 @@ const STATUS = {
 };
 
 async function init() {
+  if (!viewer) return fail("WebGL 2 is not available. Turn on hardware acceleration (graphics acceleration) in the browser's settings.");
+  if (typeof WebAssembly !== "object") return fail("WebAssembly is turned off.");
   config = await startWorker();
+  ready = true;
   fill($("scene"), config.scenes);
   fillRobots();
   gpu = await models.gpuInfo();
@@ -128,6 +144,7 @@ function fillRobots() {
 function startWorker() {
   return new Promise((resolve) => {
     worker = new Worker(new URL("./mj/worker.js", import.meta.url), { type: "module" });
+    worker.onerror = (e) => fail(`The simulator didn't load: ${e.message || "the worker failed"}.`);
     // shared memory lets the stop button reach running model code, and lets the worker pace motion in real time
     const sab = self.crossOriginIsolated ? new SharedArrayBuffer(12) : null;
     worker.onmessage = ({ data: m }) => {
@@ -157,7 +174,7 @@ function handle(m) {
   switch (m.type) {
     case "scene": viewer.load(m); break;
     case "frame": viewer.frame(m.poses); break;
-    case "status": setStatus(m.state, m.detail); break;
+    case "status": if (!ready && m.state === "error") fail(m.detail || "The simulator didn't start."); setStatus(m.state, m.detail); break;
     case "log": log(m.role, m.text, m.image); break;
     case "episode": $("log").innerHTML = ""; $("plan").hidden = true; streams.clear(); stick = true; $("latest").hidden = true; break;
     case "stream_start": streamStart(m.id); break;
@@ -387,7 +404,7 @@ function showTools(m) {
       { textContent: `${n} (${p.type})${p.description ? ": " + p.description : ""}` })));
     return d;
   }));
-  $("pane-api").textContent = m.api || "";
+  showApi(m.api || "");
   const skills = $("pane-skills");
   if (!m.skills.length) {
     skills.innerHTML = `<p class="empty">${m.use_skills ? "No skills yet. The model saves code that worked as a skill, and it becomes a tool."
@@ -406,6 +423,29 @@ function showTools(m) {
       onclick: () => { if (confirm("Delete every saved skill?")) send({ type: "forget" }); } }));
   }
   if (grew) { tab("skills"); toast("Skill saved"); }
+}
+
+// The robot API text, one entry per function, like the tools
+function showApi(text) {
+  const out = [];
+  let cur = null;
+  for (const line of text.replace(/`/g, "").split("\n")) {
+    const m = line.match(/^- (robot\.\w+\([^)]*\))\s*(?:->|:)?\s*(.*)$/);
+    if (m) {
+      cur = document.createElement("details");
+      cur.className = "tool";
+      cur.innerHTML = '<summary><code class="sig"></code></summary><p class="desc"></p>';
+      cur.querySelector(".sig").textContent = m[1].replace(/^robot\./, "");
+      cur.querySelector(".desc").textContent = m[2];
+      out.push(cur);
+    } else if (/^\s/.test(line) && cur) {
+      cur.querySelector(".desc").textContent += " " + line.trim();
+    } else if (line.trim()) {
+      cur = null;
+      out.push(Object.assign(document.createElement("p"), { className: "api-note", textContent: line.trim() }));
+    }
+  }
+  $("pane-api").replaceChildren(...out);
 }
 
 function tab(name) {
