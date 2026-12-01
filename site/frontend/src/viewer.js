@@ -318,8 +318,8 @@ function tileTexture() {
 function backdrop() {
   return canvasTexture(256, (g, n) => {
     const grad = g.createLinearGradient(0, 0, 0, n);
-    grad.addColorStop(0, "#f7f5f1");
-    grad.addColorStop(1, "#dcd7cf");
+    grad.addColorStop(0, "#1c2128");     // the site's dark theme
+    grad.addColorStop(1, "#0d1117");
     g.fillStyle = grad;
     g.fillRect(0, 0, n, n);
   });

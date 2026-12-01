@@ -2,8 +2,9 @@
 // Frames carry the block's polygons (the T, or the A in the last section); BAR and STEM are the T's.
 const BAR = [[-60, 30], [60, 30], [60, 0], [-60, 0]];
 const STEM = [[-15, 30], [-15, 120], [15, 120], [15, 30]];
-// gym-pusht fills shapes with their color x 1.2 and outlines them in the color itself
-const C = { goal: "#90ee90", block: "#8fa3b8", blockEdge: "#778899", agent: "#4169e1", agentIn: "#4e7eff", wall: "#d3d3d3", action: "#ff0000",
+// gym-pusht fills shapes with their color x 1.2 and outlines them in the color itself; the floor and walls follow
+// the site's dark theme instead of gym-pusht's white
+const C = { goal: "#90ee90", block: "#8fa3b8", blockEdge: "#778899", agent: "#4169e1", agentIn: "#4e7eff", wall: "#30363d", floor: "#161b22", action: "#ff0000",
   keepOut: "rgba(220, 60, 60, 0.18)", keepOutEdge: "#d23c3c" };
 
 function tee(g, [x, y, a], fill, edge, polys = [BAR, STEM]) {     // pymunk: world = position + R(angle) · vertex
@@ -30,7 +31,7 @@ export function draw(canvas, f) {
   if (canvas.width !== px) canvas.width = canvas.height = px;
   const g = canvas.getContext("2d");
   g.setTransform(px / 512, 0, 0, px / 512, 0, 0);
-  g.fillStyle = "#fff";
+  g.fillStyle = C.floor;
   g.fillRect(0, 0, 512, 512);
   g.strokeStyle = C.wall;
   g.lineWidth = 4;

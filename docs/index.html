@@ -6,9 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Agentic Policies</title>
   <meta name="description" content="A tutorial on agentic policies: an off-the-shelf model plus a harness that connects it to a robot." />
-  <script type="module" crossorigin src="/agentic-tutorial/assets/home-BtYsFK5X.js"></script>
+  <script type="module" crossorigin src="/agentic-tutorial/assets/home-BMmQg090.js"></script>
   <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/modulepreload-polyfill-B5Qt9EMX.js">
-  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/home-KtF5lkmY.css">
+  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/home-BifjbhJ_.css">
 </head>
 <body>
   <header class="hero">
@@ -29,17 +29,7 @@
   </header>
 
   <main class="wrap">
-    <svg class="loop" viewBox="0 0 640 190" role="img" aria-label="The loop: the model writes an action, the robot's tools run it, the observation returns to the model's context">
-      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f09100"/></marker></defs>
-      <rect x="20" y="55" width="170" height="80" rx="12" class="node"/>
-      <text x="105" y="90" class="t">model π</text><text x="105" y="114" class="s">reads τ, ρ, h</text>
-      <rect x="450" y="55" width="170" height="80" rx="12" class="node"/>
-      <text x="535" y="90" class="t">tools 𝒯</text><text x="535" y="114" class="s">sense · move · remember</text>
-      <path d="M190,72 C300,30 340,30 450,72" class="edge" marker-end="url(#arr)"/>
-      <text x="320" y="22" class="e">action aₖ (code)</text>
-      <path d="M450,118 C340,160 300,160 190,118" class="edge" marker-end="url(#arr)"/>
-      <text x="320" y="182" class="e">observation oₖ₊₁ → context h</text>
-    </svg>
+    <img class="block" src="img/block.svg" alt="Block diagram of an agentic policy, from the paper: the model and the harness (runtime, tools, prompt); the model writes actions, the runtime executes them with the tools on the robot, and observations return to the model's context" />
 
     <div class="cards">
       <a class="card" href="tutorial/">
@@ -51,7 +41,7 @@
         </div>
       </a>
       <a class="card" href="showcase/">
-        <div class="pic"><img src="img/showcase.webp" alt="A Franka Panda arm at a table with blocks and bowls" /></div>
+        <div class="pic"><img src="img/showcase.webp" alt="ALOHA, two arms at a table, handing a block from one arm to the other" /></div>
         <div class="body">
           <h2>Showcase</h2>
           <p>The paper's agentic policy on arms, a humanoid and a mobile robot in MuJoCo. See its tools, let it save skills, and correct it.</p>

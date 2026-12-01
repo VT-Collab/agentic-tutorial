@@ -3,6 +3,8 @@
 import { EditorView, basicSetup } from "codemirror";
 import { keymap } from "@codemirror/view";
 import { python } from "@codemirror/lang-python";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { tags as t } from "@lezer/highlight";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { draw } from "./arena.js";
@@ -226,6 +228,31 @@ function save(cell) {
     else localStorage.setItem(cell.key, code);
   } catch {}
 }
+// GitHub's dark colours for the editor
+const dark = [
+  EditorView.theme({
+    "&": { color: "#e6edf3", backgroundColor: "#0d1117" },
+    ".cm-content": { caretColor: "#e6edf3" },
+    ".cm-cursor, .cm-dropCursor": { borderLeftColor: "#e6edf3" },
+    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "#264f78" },
+    ".cm-activeLine": { backgroundColor: "#161b2266" },
+    ".cm-activeLineGutter": { backgroundColor: "#161b22", color: "#e6edf3" },
+    ".cm-gutters": { backgroundColor: "#0d1117", color: "#6e7681", border: "none" },
+    ".cm-matchingBracket": { backgroundColor: "#3fb95033", outline: "1px solid #3fb95066" },
+  }, { dark: true }),
+  syntaxHighlighting(HighlightStyle.define([
+    { tag: [t.keyword, t.operatorKeyword, t.controlKeyword, t.definitionKeyword, t.modifier], color: "#ff7b72" },
+    { tag: [t.string, t.special(t.string)], color: "#a5d6ff" },
+    { tag: [t.comment, t.lineComment, t.blockComment], color: "#8b949e", fontStyle: "italic" },
+    { tag: [t.number, t.bool, t.null, t.atom], color: "#79c0ff" },
+    { tag: [t.function(t.variableName), t.function(t.propertyName), t.definition(t.function(t.variableName))], color: "#d2a8ff" },
+    { tag: [t.className, t.definition(t.className)], color: "#ffa657" },
+    { tag: [t.propertyName], color: "#79c0ff" },
+    { tag: [t.self, t.standard(t.variableName)], color: "#79c0ff" },
+    { tag: [t.operator, t.punctuation, t.bracket], color: "#e6edf3" },
+  ])),
+];
+
 let lastScope = null;
 let scope = "base";
 const text = (el) => el?.textContent.replace(/^\n/, "").replace(/\s+$/, "");
@@ -239,7 +266,8 @@ for (const el of document.querySelectorAll(".cell")) {
   }
   if (el.dataset.id) byId[el.dataset.id] = original;
   el.innerHTML = '<div class="bar"><button class="run" title="Run (Shift+Enter)">Run</button><span class="state"></span>'
-    + (restore ? "" : '<button class="reset" title="Back to the original code">reset</button>') + '</div>'
+    + (restore ? "" : '<button class="reset" title="Back to the original code">reset</button>')
+    + '<button class="copy" title="Copy the code">Copy</button></div>'
     + '<div class="editor"></div><pre class="out" hidden></pre>';
   const cell = { el, original, scope, ran: false, chosen: false, optional: el.classList.contains("optional"),
     local: el.classList.contains("local") };
@@ -248,10 +276,11 @@ for (const el of document.querySelectorAll(".cell")) {
     doc: (!restore && load(cell.key)) || original,
     parent: el.querySelector(".editor"),
     extensions: [basicSetup, python(), EditorView.lineWrapping, ...(restore ? [EditorView.editable.of(false)] : []),
-      keymap.of([{ key: "Shift-Enter", run: () => { run(cell); return true; } }]),
-      EditorView.updateListener.of((u) => { if (u.docChanged && !quiet) save(cell); })],
+      dark, keymap.of([{ key: "Shift-Enter", run: () => { run(cell); return true; } }]),
+      EditorView.updateListener.of((u) => { if (u.docChanged && !quiet) { save(cell); stale(cell); } })],
   });
   el.querySelector(".run").onclick = () => run(cell);
+  copyButton(el.querySelector(".copy"), () => cell.view.state.doc.toString());
   if (!restore) el.querySelector(".reset").onclick = () => setCode(cell, cell.original);
   if (el.classList.contains("boiler") || restore) {          // fold setup code away, one click to open
     const d = document.createElement("details");
@@ -262,6 +291,49 @@ for (const el of document.querySelectorAll(".cell")) {
     cell.fold = d;
   }
   cells.push(cell);
+}
+
+// An edited cell, and the cells after it that may use what it defines, run again next time.
+function stale(cell) {
+  const i = cells.indexOf(cell);
+  for (const c of cells.slice(i)) {
+    if (c === cell || c.scope === cell.scope || cell.scope === "base") c.ran = false;
+  }
+  cell.el.querySelector(".state").textContent = "";
+}
+
+function copyButton(button, getText) {
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(getText());
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Copy failed";
+    }
+    setTimeout(() => { button.textContent = "Copy"; }, 1400);
+  };
+}
+
+// Code shown on the page that isn't a cell: the pseudocode and the full sources
+for (const pre of document.querySelectorAll("pre.pseudo, #runtime-src, #pusht-src")) {
+  const box = document.createElement("div");
+  box.className = "copyable";
+  pre.replaceWith(box);
+  const b = Object.assign(document.createElement("button"), { className: "copy", type: "button", textContent: "Copy" });
+  box.append(b, pre);
+  copyButton(b, () => pre.textContent);
+}
+
+// What a run did, for cells that print nothing (most only define things later cells use)
+function ranText(code) {
+  const names = [];
+  for (const line of code.split("\n")) {
+    const m = line.match(/^(?:async\s+)?(?:def|class)\s+(\w+)/) || line.match(/^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*=(?!=)/);
+    if (m) for (const n of m[1].split(/\s*,\s*/)) if (!names.includes(n)) names.push(n);
+  }
+  if (!names.length) return "Ran.";
+  const shown = names.slice(0, 5).join(", ") + (names.length > 5 ? `, and ${names.length - 5} more` : "");
+  return `Ran. Defines ${shown}.`;
 }
 
 // --- run all / run section ------------------------------------------------------------------
@@ -363,7 +435,7 @@ async function runOne(cell) {
   const error = await runPython(cell.view.state.doc.toString(), out);
   cell.el.classList.remove("running");
   cell.ran = !error;
-  state.textContent = "";
+  state.textContent = error ? "" : ranText(cell.view.state.doc.toString());
   if (error) {
     out.hidden = false;
     out.classList.add("error");

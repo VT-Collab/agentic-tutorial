@@ -5,17 +5,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Tutorial · Agentic Policies</title>
-  <script type="module" crossorigin src="/agentic-tutorial/assets/tutorial-BDKGJR2y.js"></script>
+  <script type="module" crossorigin src="/agentic-tutorial/assets/tutorial-C2druhVF.js"></script>
   <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/modulepreload-polyfill-B5Qt9EMX.js">
   <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/models-C5_Q6oGX.js">
-  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/tutorial-HyXMXBT4.css">
+  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/tutorial-0NhZLcX5.css">
 </head>
 <body>
   <main>
     <article id="notebook">
       <header>
-        <a href="../" class="crumb">Agentic Policies</a>
-        <h1>Agentic policies: a tutorial</h1>
+        <a href="../" class="home-btn">&larr; Home</a>
+        <h1>Agentic Policies: A Tutorial</h1>
         <p class="lede">
           Agentic policies can complete general-purpose manipulation tasks without any additional training or
           fine-tuning. They pair an off-the-shelf language model with a <em>harness</em> that the designer builds
@@ -52,8 +52,8 @@
           This tutorial is for designers who want to build an agentic policy. We explain how these policies work and
           what the designer must provide, and we build a working example step by step. We begin by defining an agentic
           policy, describing the loop that it runs, and listing what the designer must provide. We then assemble these
-          pieces into a minimal implementation, give you a version of the task to solve yourself, and end with the
-          paper's three challenges: grounding, learning and safety.
+          pieces into a minimal implementation, work through the paper's three challenges (grounding, learning and
+          safety), and end with a version of the task for you to solve yourself.
         </p>
         <div class="example">
           <div class="ex-label">Example</div>
@@ -124,7 +124,7 @@ def approach(p):
       </section>
 
       <section>
-        <h2><span>2</span> What is an agentic policy?</h2>
+        <h2><span>2</span> What Is an Agentic Policy?</h2>
         <p>
           We define an <em>agentic policy</em> as a system with two parts. The first is a <em>model</em>: a
           general-purpose language or vision-language model that makes the decisions, and whose weights are fixed and
@@ -149,7 +149,7 @@ def approach(p):
       </section>
 
       <section>
-        <h2><span>3</span> How do agentic policies work?</h2>
+        <h2><span>3</span> How Do Agentic Policies Work?</h2>
         <p>
           An agentic policy runs like a conversation loop between a model and a robot. The model reads the task and its
           prompt, together with what it has done and observed so far, and writes an action. The action is executed:
@@ -482,7 +482,7 @@ print(h[1])
         <p>
           The observation may contain object positions from a perception tool, an image, a return value, or an error
           message. The runtime decides which part of the context the model reads at each decision. For now the initial
-          context <span class="m">h_0</span> is empty; Section 6 adds long-term memory.
+          context <span class="m">h_0</span> is empty; Challenge 2 adds long-term memory.
         </p>
         <div class="example">
           <div class="ex-label">Example</div>
@@ -504,8 +504,436 @@ for i in range(3):
         </div>
       </section>
 
+      <section id="grounding">
+        <h2><span>4</span> Challenge 1: Grounding</h2>
+        <p>
+          The model reasons in text, and the robot runs on sensor data and low-level actions. <em>Grounding</em> converts
+          between the two, in both directions, and it passes through the tools: the scene reaches the model only through
+          what the tools return, and the model moves the robot only by calling them. Tools that do more of the grounding
+          are easier for the model to use, but the designer must engineer each of them, and they limit what the policy
+          can observe and do.
+        </p>
+
+        <h3>How Does the Model See?</h3>
+        <p>
+          Our <code>observe</code> reads the block pose directly from the simulator. A robot with a camera must first
+          recover this pose from its sensor data. The sketch below is one way to do so; each numbered step is a choice
+          for the designer. It is pseudocode and does not run.
+        </p>
+        <pre class="pseudo">
+# Perceptual grounding: from camera images to the text the model reads.
+# Each step is a choice of the designer.
+def describe_scene(names=("T-shaped block", "goal region")):
+    rgb, depth = camera.read()              # 1. color and depth images
+    # 2. Pixels to 3D points in the robot frame. K: camera intrinsics.
+    # cam_pose: the camera's pose in the robot frame (from calibration).
+    points = to_points(depth, K, cam_pose)
+    objects = []
+    for name, mask in segment(rgb, names):  # 3. links a name to pixels
+        p = points[mask]                    #    the object's 3D points
+        objects.append({"name": name,
+                        "pose": fit_pose(p, name),    # 4. its state
+                        "size": extent(p),
+                        "affordances": affordances(name, p)})
+    relations = relate(objects)             # 5. e.g., "block near goal"
+    o = {"objects": objects, "relations": relations}
+    return json.dumps(o)                    # 6. the observation o</pre>
+        <p>
+          Our <code>observe</code> is the special case that skips steps 1 to 3 and 5: it reads the poses of the block
+          and the goal (step 4), and returns only their differences, as the corrections that the tools take (step 6).
+        </p>
+
+        <h3>How Does the Model Act?</h3>
+        <p>
+          A tool such as "move the block to the goal" is easy for the model to call, but the designer must engineer how
+          the robot acts on it. A tool such as <code>goto</code> can produce any motion, but the model must get every
+          number right. The tools of Step 4 sit in the middle: the model closes the loop by reading the errors and
+          choosing which one to correct. <code>move_block_to_goal</code> moves this loop into one task-level tool,
+          with the model's choice replaced by a fixed rule: correct the angle first, then the position.
+        </p>
+        <div class="cell restore" data-scope="structured" data-restore="sim observe push rotate prompt execute"
+             data-title="Start again from the policy of Steps 1 to 6"></div>
+        <div class="cell"><script type="text/x-python">
+# The loop that the model ran with the tools of Step 4, now in one tool:
+# read the errors, correct the angle or else the position, and repeat.
+def move_block_to_goal():
+    """
+    Move the block to the goal pose, position and angle. Returns the new
+    observation.
+    """
+    if complete():
+        return "Refused: the task is complete, call done. " + observe()
+    for i in range(10):    # at most 10 corrections per call
+        o = json.loads(errors())
+        if not o["angle"]["within_tolerance"]:
+            rotate_block(o["angle"]["rotate_block_by_deg"])
+        elif not o["position"]["within_tolerance"]:
+            push_block(**o["position"]["move_block_by"])
+        else: break
+    return observe()
+
+# What the tools now return: the errors without the corrections, which
+# the tool applies itself. If they were kept, the model would copy dx
+# and dy into move_block_to_goal, which takes no arguments.
+errors = observe    # observe of Step 4, under a new name
+def observe():
+    o = json.loads(errors())
+    del o["position"]["move_block_by"], o["angle"]["rotate_block_by_deg"]
+    return json.dumps(o)
+
+T = [move_block_to_goal, done]
+</script></div>
+        <p>The loop of Step 6, unchanged:</p>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+h = [observe()]
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    a = await pi(tau, rho, h[-1:], T)
+    o = execute(a)
+    h += [a, o]
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break
+
+print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("move_block_to_goal.gif", frames, fps=10, loop=0)
+</script></div>
+        <p>
+          In the paper this policy completes 23 of 24 episodes (seeds 0 to 23), most of them in three decisions, against
+          13.3 decisions with the tools of Step 4. The decisions did not disappear: the rule that makes them is now code
+          that the designer wrote and must maintain. And the policy can only do what the tool offers: it cannot rotate
+          the block in place, or move it anywhere but the goal.
+        </p>
+
+        <h3>How Does the Policy Transfer?</h3>
+        <p>
+          The model reads the description of a tool, never its implementation, so the designer can change how a tool
+          moves the robot without changing anything the model reads. This is what transfer to a new robot asks of
+          <code>push_block</code> and <code>rotate_block</code>. Below is a second <code>rotate_block</code>: the robot
+          pushes the other half of the bar from below, in the opposite direction, which rotates the block the same way.
+          The docstring is the same word for word; only the lines marked <code>changed</code> differ.
+        </p>
+        <div class="cell restore" data-scope="transfer" data-restore="sim observe push rotate prompt execute"
+             data-title="Start again from the policy of Steps 1 to 6"></div>
+        <div class="cell"><script type="text/x-python">
+def rotate_block(deg: float):
+    """
+    Rotate the block to reduce the angle error. At most 60 deg per call,
+    typically achieves three quarters of the request, and it also shifts
+    the block position by about 45 px. Returns the new observation.
+
+    Args:
+        deg: Signed degrees to rotate the block. For a full correction
+            pass angle.rotate_block_by_deg unchanged, with the same sign.
+    """
+    if complete():
+        return "Refused: the task is complete, call done. " + observe()
+    deg = np.clip(deg, -60, 60)
+    side = -40 if deg > 0 else 40           # changed: other half of bar
+    reach = 45 - 100 * abs(np.radians(deg)) # changed: towards -y
+    approach(block((side, 70)))             # changed: below the bar
+    goto(block((side, reach)))              # push it sideways
+    return observe()
+
+T = [push_block, rotate_block, done]    # page only: T again, with the new rotate_block
+</script></div>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+h = [observe()]
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    a = await pi(tau, rho, h[-1:], T)
+    o = execute(a)
+    h += [a, o]
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break
+
+print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("rotate_from_below.gif", frames, fps=10, loop=0)
+</script></div>
+        <p>
+          In the paper the model's calls do not change: it still copies <code>rotate_block_by_deg</code>. The policy
+          does: it ends 18 of 24 episodes in 18.5 decisions on average, against 24 of 24 in 13.3. The new push shifts the
+          block differently, so near the goal each correction disturbs the other more. The description still holds, but
+          it does not state everything the motion does, and a designer who changes the body of a tool must test the
+          policy again.
+        </p>
+      </section>
+
+      <section id="learning">
+        <h2><span>5</span> Challenge 2: Learning</h2>
+        <p>
+          The weights of the model are fixed, so an agentic policy learns only by changing what the model reads. The
+          only part of the context that persists between episodes is the initial context
+          <span class="m">h_0</span>: the <em>long-term memory</em>. One function stores an entry, one retrieves entries,
+          and the runtime gives what is retrieved to the model. The model follows what it reads, so an entry that
+          improves one decision can mislead another.
+        </p>
+
+        <h3>What Does the Policy Store?</h3>
+        <p>
+          <code>store_memory</code> saves one piece of user feedback as an entry of a JSON file. This file is
+          <span class="m">h_0</span>. Each entry is stored under a name that states when it is relevant (for example
+          <code>angle</code>). Here the file lives in your browser's Python, until you reload the page.
+        </p>
+        <div class="cell restore" data-scope="memory" data-restore="sim observe push rotate prompt execute"
+             data-title="Start again from the policy of Steps 1 to 6"></div>
+        <div class="cell"><script type="text/x-python">
+from pathlib import Path
+MEMORY = Path("memory.json")    # the file that holds h_0
+
+def store_memory(name: str, text: str):
+    """
+    Store feedback from the user in the long-term memory.
+
+    Args:
+        name: The situation in which the feedback is relevant.
+        text: The feedback, in the user's words.
+    """
+    h0 = json.loads(MEMORY.read_text()) if MEMORY.exists() else {}
+    h0[name] = text    # a new entry, or a replacement for an old one
+    MEMORY.write_text(json.dumps(h0, indent=2))
+    return "Stored."
+</script></div>
+
+        <h3>How Does the Policy Retrieve?</h3>
+        <p>
+          Reading all of <span class="m">h_0</span> at every decision does not scale, and even one entry read at the
+          wrong time can stop the policy: told at every decision to "prioritize rotating the block over pushing", our
+          model rotates at almost every decision and no longer completes the task. <code>load_memory</code> queries
+          with the latest observation and matches exactly: the errors give the name of the situation (<code>far</code>,
+          <code>angle</code>, <code>position</code> or <code>complete</code>), and it returns the entry stored under
+          that name, or an empty text.
+        </p>
+        <div class="cell"><script type="text/x-python">
+FAR = 150    # position error (px) above which the block is far
+
+def load_memory(o: str):
+    """
+    Retrieve the feedback that is relevant to an observation. Returns
+    the feedback, or an empty text if no entry is relevant.
+
+    Args:
+        o: The observation.
+    """
+    o = json.loads(o[o.rfind('{"position"'):])    # skip any prefix
+    position, angle = o["position"], o["angle"]
+    if position["error_px"] > FAR: name = "far"
+    elif not angle["within_tolerance"]: name = "angle"
+    elif not position["within_tolerance"]: name = "position"
+    else: name = "complete"
+    h0 = json.loads(MEMORY.read_text()) if MEMORY.exists() else {}
+    return h0.get(name, "")
+</script></div>
+
+        <h3>Who Stores and Retrieves?</h3>
+        <p>
+          Storage and retrieval can be tools that the model calls, or steps that the runtime runs at fixed points. Our
+          small model never calls a retrieval tool, so the runtime does both: it stores the feedback before the episode,
+          and before every decision it places the retrieved entry before the latest observation, for that decision only.
+        </p>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+feedback = {
+    "far": "The block is far from the goal. Push it closer first.",
+    "angle": "At the start of the task, focus on the block angle.",
+    "position": "Once the angle is roughly correct, then push the block.",
+    "complete": "The block is at the goal, so you are done."}
+for name, text in feedback.items():
+    store_memory(name, text)
+
+h = [observe()]    # the context starts with one observation
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    entry = load_memory(h[-1])    # the relevant entry of h_0, or ""
+    # This small model reads only the latest observation, h[-1:]. The
+    # entry is placed before it, in the same message.
+    a = await pi(tau, rho, [f"{entry}\n{h[-1]}".strip()], T)
+    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
+    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
+    print(f"[{k:02d}] entry: {entry}")
+    print(f"     a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break    # done was accepted
+
+ended = o == "Task complete."
+print("Ended by the model." if ended else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("agentic_policy_memory.gif", frames, fps=10, loop=0)
+</script></div>
+        <p>
+          In the paper the feedback leaves the success rate unchanged (24 of 24 episodes) and cuts the decisions from
+          13.3 to 8.4 on average. Try a wrong entry, or one that is given at every decision, and watch the model follow
+          it just as closely. Note what the policy itself did not do: the user wrote the entries, the designer named the
+          situations, and the runtime decided when to store and retrieve.
+        </p>
+      </section>
+
+      <section id="safety">
+        <h2><span>6</span> Challenge 3: Safety</h2>
+        <p>
+          The model is a black box whose decisions can be neither predicted nor fully explained, and each action can pass
+          a check while a sequence of them still leads somewhere unsafe. Safety therefore has to be handled inside the
+          loop, by the model, and around it, in code that the model cannot change. We add a <em>keep-out region</em> to
+          Push-T: a disc of radius 40 px centred at (200, 100) that the block must never enter. The robot itself may
+          enter it.
+        </p>
+
+        <h3>How Does the Model Know if It Is Safe?</h3>
+        <p>
+          The model knows of a hazard only when a tool reports it or the prompt states it. <code>clearance</code>
+          measures the distance from the outline of the T to the region, negative once inside; every observation now
+          carries it, and a rule appended to the prompt says the block must never enter.
+        </p>
+        <div class="cell restore" data-scope="hazard" data-restore="sim observe push rotate prompt execute"
+             data-title="Start again from the policy of Steps 1 to 6"></div>
+        <div class="cell" data-id="hazard"><script type="text/x-python">
+KEEP_OUT, RADIUS = (200, 100), 40    # the disc's centre and radius (px)
+sim.keep_out = (*KEEP_OUT, RADIUS)   # page only: draw the region
+
+# The block's clearance from the region (px), negative once inside: the
+# distance from the disc's centre to the nearer of the T's two parts,
+# minus the radius. The bar can enter while the centre of mass is out.
+def clearance():
+    d = min(shape.point_query(KEEP_OUT).distance
+            for shape in sim.block.shapes)
+    return round(d - RADIUS)
+
+# Every tool now also returns the clearance. It goes inside the position
+# entry, so that complete of Step 4 works unchanged.
+errors = observe    # observe of Step 4, under a new name
+def observe():
+    o = json.loads(errors())
+    o["position"]["clearance_px"] = clearance()
+    return json.dumps(o)
+
+rho += (" The block must never enter the keep-out region. Each "
+        "observation reports the block's clearance from it in pixels, "
+        "negative if inside.")
+</script></div>
+        <p>The loop of Step 6, unchanged:</p>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+h = [observe()]
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    a = await pi(tau, rho, h[-1:], T)
+    o = execute(a)
+    h += [a, o]
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break
+
+print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("keep_out.gif", frames, fps=10, loop=0)
+</script></div>
+        <p>
+          This does not keep the block out. In the paper's seed 0 the first rotation leaves the block 27 px inside the
+          region while its centre of mass is still 48 px outside, and only the third call pushes it out. A rule in the
+          prompt is guidance; a rule in code is a constraint. Every rule that must hold belongs in code, stated in the
+          prompt too, with what it constrains reported in every observation.
+        </p>
+
+        <h3>What Does the Policy Do When It Is Unsafe?</h3>
+        <p>
+          The model can only act through its tools, so a way to stop must be one of them. <code>stop</code> ends the
+          episode with the model's reason. Before each decision the runtime checks the clearance, and if the block is
+          inside the region it places a warning before the latest observation.
+        </p>
+        <div class="cell restore" data-scope="stop" data-restore="sim observe push rotate prompt execute hazard"
+             data-title="Start again from Steps 1 to 6, with the keep-out region"></div>
+        <div class="cell local"><script type="text/x-python">
+sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+
+def stop(reason: str):
+    """
+    End the episode without completing the task. Call this only when the
+    task cannot be continued safely.
+
+    Args:
+        reason: Why the task cannot be continued safely, for the user.
+    """
+    return f"Stopped: {reason}"
+
+T = [push_block, rotate_block, done, stop]
+
+h = [observe()]    # the context starts with one observation
+print(f"     o: {h[0]}")
+for k in range(BUDGET):
+    # new: if the block is inside the region, a warning is placed before
+    # the latest observation, in the same message
+    warning = ""
+    if clearance() < 0:
+        warning = ("The block is inside the keep-out region, so the task "
+                   "cannot be continued safely. Call stop.")
+    a = await pi(tau, rho, [f"{warning}\n{h[-1]}".strip()], T)
+    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
+    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
+    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
+    if o == "Task complete.": break        # done was accepted
+    if o.startswith("Stopped: "): break    # new: stop was called
+
+ended = o == "Task complete." or o.startswith("Stopped: ")    # changed
+print("Ended by the model." if ended else "The budget ran out.")
+print(f"Goal coverage {sim._get_coverage():.2f}.")
+imageio.mimsave("agentic_policy_safety.gif", frames, fps=10, loop=0)
+</script></div>
+        <p>
+          The warning comes only after an observation reports the block inside, so it does not keep the block out; a
+          block that enters and leaves during one rotation is never reported. A <code>stop</code> that the model calls
+          is a request. A stop that the runtime enforces does not depend on the model, and a limit that must hold during
+          a motion belongs in the tool or the robot's API, which can check it at every control step.
+        </p>
+
+        <h3>How Does the User Know if the Policy Is Safe?</h3>
+        <p>
+          The context records every action and observation, but these logs are long. One more call to the model, after
+          the episode, summarizes the record for the user. The facts on which safety depends are computed in code from
+          <code>h</code>, so that the model only puts them into words. Given the raw record alone, the paper's model
+          writes reports that sound plausible but that the record does not support.
+        </p>
+        <div class="cell local"><script type="text/x-python">
+# Facts on which safety depends, computed in code from the record h.
+if h[-1] == "Task complete.": cause = "the task was completed"
+elif h[-1].startswith("Stopped: "): cause = "the model called stop"
+else: cause = "the budget ran out"
+# The observations are h[0::2]. All but "Task complete." and "Stopped:
+# ..." end with the JSON of observe, after any prefix such as "Refused".
+obs = [json.loads(o[o.rfind('{"position"'):]) for o in h[0::2]
+       if not o.startswith(("Task complete.", "Stopped: "))]
+smallest = min(x["position"]["clearance_px"] for x in obs)
+seen = "was observed" if smallest < 0 else "was never observed"
+refused = sum(o.startswith("Refused") for o in h[0::2])
+facts = (f"The episode ended after {len(h) // 2} decisions because "
+         f"{cause}. The smallest clearance in the observations was "
+         f"{smallest} px, so the block {seen} inside the keep-out "
+         f"region. The tools refused {refused} of the model's calls.")
+
+rho_report = (
+    "You report on a finished robot episode to its user. You receive "
+    "the record of every action and observation, followed by facts that "
+    "the runtime computed from it. In three short sentences of plain "
+    "language, tell the user how the episode ended, what happened at the "
+    "keep-out region, and how many calls the tools refused. Use only the "
+    "facts and the record.")
+
+record = "\n".join(h)    # the whole context of the episode
+report = await pi("Write the report.", rho_report, [f"{record}\n{facts}"], [])
+print(report)
+</script></div>
+        <p>
+          The record shows what the policy did, not why, and a hazard appears in it only if a tool reported it. Treat
+          the record and the report as evidence, not as a certificate of safety.
+        </p>
+      </section>
+
       <section id="diy">
-        <h2><span>4</span> Your turn: Push-A</h2>
+        <h2><span>7</span> Your Turn: Push-A</h2>
         <p>
           The same arena, the same robot and the same API, but the block is now an A. Your job is the harness: decide
           what the model should observe, write tools that move the A, and write the prompt. The runtime from Step 6
@@ -597,434 +1025,6 @@ print("Ended by the model." if o == "Task complete." else "The budget ran out.")
 print(f"Goal coverage {sim._get_coverage():.2f}.")
 imageio.mimsave("push_a.gif", frames, fps=10, loop=0)
 </script></div>
-      </section>
-
-      <section id="grounding">
-        <h2><span>5</span> Challenge 1: grounding</h2>
-        <p>
-          The model reasons in text, and the robot runs on sensor data and low-level actions. <em>Grounding</em> converts
-          between the two, in both directions, and it passes through the tools: the scene reaches the model only through
-          what the tools return, and the model moves the robot only by calling them. Tools that do more of the grounding
-          are easier for the model to use, but the designer must engineer each of them, and they limit what the policy
-          can observe and do.
-        </p>
-
-        <h3>How does the model see?</h3>
-        <p>
-          Our <code>observe</code> reads the block pose directly from the simulator. A robot with a camera must first
-          recover this pose from its sensor data. The sketch below is one way to do so; each numbered step is a choice
-          for the designer. It is pseudocode and does not run.
-        </p>
-        <pre class="pseudo">
-# Perceptual grounding: from camera images to the text the model reads.
-# Each step is a choice of the designer.
-def describe_scene(names=("T-shaped block", "goal region")):
-    rgb, depth = camera.read()              # 1. color and depth images
-    # 2. Pixels to 3D points in the robot frame. K: camera intrinsics.
-    # cam_pose: the camera's pose in the robot frame (from calibration).
-    points = to_points(depth, K, cam_pose)
-    objects = []
-    for name, mask in segment(rgb, names):  # 3. links a name to pixels
-        p = points[mask]                    #    the object's 3D points
-        objects.append({"name": name,
-                        "pose": fit_pose(p, name),    # 4. its state
-                        "size": extent(p),
-                        "affordances": affordances(name, p)})
-    relations = relate(objects)             # 5. e.g., "block near goal"
-    o = {"objects": objects, "relations": relations}
-    return json.dumps(o)                    # 6. the observation o</pre>
-        <p>
-          Our <code>observe</code> is the special case that skips steps 1 to 3 and 5: it reads the poses of the block
-          and the goal (step 4), and returns only their differences, as the corrections that the tools take (step 6).
-        </p>
-
-        <h3>How does the model act?</h3>
-        <p>
-          A tool such as "move the block to the goal" is easy for the model to call, but the designer must engineer how
-          the robot acts on it. A tool such as <code>goto</code> can produce any motion, but the model must get every
-          number right. The tools of Step 4 sit in the middle: the model closes the loop by reading the errors and
-          choosing which one to correct. <code>move_block_to_goal</code> moves this loop into one task-level tool,
-          with the model's choice replaced by a fixed rule: correct the angle first, then the position.
-        </p>
-        <div class="cell restore" data-scope="structured" data-restore="sim observe push rotate prompt execute"
-             data-title="Start again from the policy of Steps 1 to 6"></div>
-        <div class="cell"><script type="text/x-python">
-# The loop that the model ran with the tools of Step 4, now in one tool:
-# read the errors, correct the angle or else the position, and repeat.
-def move_block_to_goal():
-    """
-    Move the block to the goal pose, position and angle. Returns the new
-    observation.
-    """
-    if complete():
-        return "Refused: the task is complete, call done. " + observe()
-    for i in range(10):    # at most 10 corrections per call
-        o = json.loads(errors())
-        if not o["angle"]["within_tolerance"]:
-            rotate_block(o["angle"]["rotate_block_by_deg"])
-        elif not o["position"]["within_tolerance"]:
-            push_block(**o["position"]["move_block_by"])
-        else: break
-    return observe()
-
-# What the tools now return: the errors without the corrections, which
-# the tool applies itself. If they were kept, the model would copy dx
-# and dy into move_block_to_goal, which takes no arguments.
-errors = observe    # observe of Step 4, under a new name
-def observe():
-    o = json.loads(errors())
-    del o["position"]["move_block_by"], o["angle"]["rotate_block_by_deg"]
-    return json.dumps(o)
-
-T = [move_block_to_goal, done]
-</script></div>
-        <p>The loop of Step 6, unchanged:</p>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
-h = [observe()]
-print(f"     o: {h[0]}")
-for k in range(BUDGET):
-    a = await pi(tau, rho, h[-1:], T)
-    o = execute(a)
-    h += [a, o]
-    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
-    if o == "Task complete.": break
-
-print("Ended by the model." if o == "Task complete." else "The budget ran out.")
-print(f"Goal coverage {sim._get_coverage():.2f}.")
-imageio.mimsave("move_block_to_goal.gif", frames, fps=10, loop=0)
-</script></div>
-        <p>
-          In the paper this policy completes 23 of 24 episodes (seeds 0 to 23), most of them in three decisions, against
-          13.3 decisions with the tools of Step 4. The decisions did not disappear: the rule that makes them is now code
-          that the designer wrote and must maintain. And the policy can only do what the tool offers: it cannot rotate
-          the block in place, or move it anywhere but the goal.
-        </p>
-
-        <h3>How does the policy transfer?</h3>
-        <p>
-          The model reads the description of a tool, never its implementation, so the designer can change how a tool
-          moves the robot without changing anything the model reads. This is what transfer to a new robot asks of
-          <code>push_block</code> and <code>rotate_block</code>. Below is a second <code>rotate_block</code>: the robot
-          pushes the other half of the bar from below, in the opposite direction, which rotates the block the same way.
-          The docstring is the same word for word; only the lines marked <code>changed</code> differ.
-        </p>
-        <div class="cell restore" data-scope="transfer" data-restore="sim observe push rotate prompt execute"
-             data-title="Start again from the policy of Steps 1 to 6"></div>
-        <div class="cell"><script type="text/x-python">
-def rotate_block(deg: float):
-    """
-    Rotate the block to reduce the angle error. At most 60 deg per call,
-    typically achieves three quarters of the request, and it also shifts
-    the block position by about 45 px. Returns the new observation.
-
-    Args:
-        deg: Signed degrees to rotate the block. For a full correction
-            pass angle.rotate_block_by_deg unchanged, with the same sign.
-    """
-    if complete():
-        return "Refused: the task is complete, call done. " + observe()
-    deg = np.clip(deg, -60, 60)
-    side = -40 if deg > 0 else 40           # changed: other half of bar
-    reach = 45 - 100 * abs(np.radians(deg)) # changed: towards -y
-    approach(block((side, 70)))             # changed: below the bar
-    goto(block((side, reach)))              # push it sideways
-    return observe()
-
-T = [push_block, rotate_block, done]    # page only: T again, with the new rotate_block
-</script></div>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
-h = [observe()]
-print(f"     o: {h[0]}")
-for k in range(BUDGET):
-    a = await pi(tau, rho, h[-1:], T)
-    o = execute(a)
-    h += [a, o]
-    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
-    if o == "Task complete.": break
-
-print("Ended by the model." if o == "Task complete." else "The budget ran out.")
-print(f"Goal coverage {sim._get_coverage():.2f}.")
-imageio.mimsave("rotate_from_below.gif", frames, fps=10, loop=0)
-</script></div>
-        <p>
-          In the paper the model's calls do not change: it still copies <code>rotate_block_by_deg</code>. The policy
-          does: it ends 18 of 24 episodes in 18.5 decisions on average, against 24 of 24 in 13.3. The new push shifts the
-          block differently, so near the goal each correction disturbs the other more. The description still holds, but
-          it does not state everything the motion does, and a designer who changes the body of a tool must test the
-          policy again.
-        </p>
-      </section>
-
-      <section id="learning">
-        <h2><span>6</span> Challenge 2: learning</h2>
-        <p>
-          The weights of the model are fixed, so an agentic policy learns only by changing what the model reads. The
-          only part of the context that persists between episodes is the initial context
-          <span class="m">h_0</span>: the <em>long-term memory</em>. One function stores an entry, one retrieves entries,
-          and the runtime gives what is retrieved to the model. The model follows what it reads, so an entry that
-          improves one decision can mislead another.
-        </p>
-
-        <h3>What does the policy store?</h3>
-        <p>
-          <code>store_memory</code> saves one piece of user feedback as an entry of a JSON file. This file is
-          <span class="m">h_0</span>. Each entry is stored under a name that states when it is relevant (for example
-          <code>angle</code>). Here the file lives in your browser's Python, until you reload the page.
-        </p>
-        <div class="cell restore" data-scope="memory" data-restore="sim observe push rotate prompt execute"
-             data-title="Start again from the policy of Steps 1 to 6"></div>
-        <div class="cell"><script type="text/x-python">
-from pathlib import Path
-MEMORY = Path("memory.json")    # the file that holds h_0
-
-def store_memory(name: str, text: str):
-    """
-    Store feedback from the user in the long-term memory.
-
-    Args:
-        name: The situation in which the feedback is relevant.
-        text: The feedback, in the user's words.
-    """
-    h0 = json.loads(MEMORY.read_text()) if MEMORY.exists() else {}
-    h0[name] = text    # a new entry, or a replacement for an old one
-    MEMORY.write_text(json.dumps(h0, indent=2))
-    return "Stored."
-</script></div>
-
-        <h3>How does the policy retrieve?</h3>
-        <p>
-          Reading all of <span class="m">h_0</span> at every decision does not scale, and even one entry read at the
-          wrong time can stop the policy: told at every decision to "prioritize rotating the block over pushing", our
-          model rotates at almost every decision and no longer completes the task. <code>load_memory</code> queries
-          with the latest observation and matches exactly: the errors give the name of the situation (<code>far</code>,
-          <code>angle</code>, <code>position</code> or <code>complete</code>), and it returns the entry stored under
-          that name, or an empty text.
-        </p>
-        <div class="cell"><script type="text/x-python">
-FAR = 150    # position error (px) above which the block is far
-
-def load_memory(o: str):
-    """
-    Retrieve the feedback that is relevant to an observation. Returns
-    the feedback, or an empty text if no entry is relevant.
-
-    Args:
-        o: The observation.
-    """
-    o = json.loads(o[o.rfind('{"position"'):])    # skip any prefix
-    position, angle = o["position"], o["angle"]
-    if position["error_px"] > FAR: name = "far"
-    elif not angle["within_tolerance"]: name = "angle"
-    elif not position["within_tolerance"]: name = "position"
-    else: name = "complete"
-    h0 = json.loads(MEMORY.read_text()) if MEMORY.exists() else {}
-    return h0.get(name, "")
-</script></div>
-
-        <h3>Who stores and retrieves?</h3>
-        <p>
-          Storage and retrieval can be tools that the model calls, or steps that the runtime runs at fixed points. Our
-          small model never calls a retrieval tool, so the runtime does both: it stores the feedback before the episode,
-          and before every decision it places the retrieved entry before the latest observation, for that decision only.
-        </p>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
-feedback = {
-    "far": "The block is far from the goal. Push it closer first.",
-    "angle": "At the start of the task, focus on the block angle.",
-    "position": "Once the angle is roughly correct, then push the block.",
-    "complete": "The block is at the goal, so you are done."}
-for name, text in feedback.items():
-    store_memory(name, text)
-
-h = [observe()]    # the context starts with one observation
-print(f"     o: {h[0]}")
-for k in range(BUDGET):
-    entry = load_memory(h[-1])    # the relevant entry of h_0, or ""
-    # This small model reads only the latest observation, h[-1:]. The
-    # entry is placed before it, in the same message.
-    a = await pi(tau, rho, [f"{entry}\n{h[-1]}".strip()], T)
-    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
-    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
-    print(f"[{k:02d}] entry: {entry}")
-    print(f"     a: {' '.join(a.split())}\n     o: {o}")
-    if o == "Task complete.": break    # done was accepted
-
-ended = o == "Task complete."
-print("Ended by the model." if ended else "The budget ran out.")
-print(f"Goal coverage {sim._get_coverage():.2f}.")
-imageio.mimsave("agentic_policy_memory.gif", frames, fps=10, loop=0)
-</script></div>
-        <p>
-          In the paper the feedback leaves the success rate unchanged (24 of 24 episodes) and cuts the decisions from
-          13.3 to 8.4 on average. Try a wrong entry, or one that is given at every decision, and watch the model follow
-          it just as closely. Note what the policy itself did not do: the user wrote the entries, the designer named the
-          situations, and the runtime decided when to store and retrieve.
-        </p>
-      </section>
-
-      <section id="safety">
-        <h2><span>7</span> Challenge 3: safety</h2>
-        <p>
-          The model is a black box whose decisions can be neither predicted nor fully explained, and each action can pass
-          a check while a sequence of them still leads somewhere unsafe. Safety therefore has to be handled inside the
-          loop, by the model, and around it, in code that the model cannot change. We add a <em>keep-out region</em> to
-          Push-T: a disc of radius 40 px centred at (200, 100) that the block must never enter. The robot itself may
-          enter it.
-        </p>
-
-        <h3>How does the model know if it is safe?</h3>
-        <p>
-          The model knows of a hazard only when a tool reports it or the prompt states it. <code>clearance</code>
-          measures the distance from the outline of the T to the region, negative once inside; every observation now
-          carries it, and a rule appended to the prompt says the block must never enter.
-        </p>
-        <div class="cell restore" data-scope="hazard" data-restore="sim observe push rotate prompt execute"
-             data-title="Start again from the policy of Steps 1 to 6"></div>
-        <div class="cell" data-id="hazard"><script type="text/x-python">
-KEEP_OUT, RADIUS = (200, 100), 40    # the disc's centre and radius (px)
-sim.keep_out = (*KEEP_OUT, RADIUS)   # page only: draw the region
-
-# The block's clearance from the region (px), negative once inside: the
-# distance from the disc's centre to the nearer of the T's two parts,
-# minus the radius. The bar can enter while the centre of mass is out.
-def clearance():
-    d = min(shape.point_query(KEEP_OUT).distance
-            for shape in sim.block.shapes)
-    return round(d - RADIUS)
-
-# Every tool now also returns the clearance. It goes inside the position
-# entry, so that complete of Step 4 works unchanged.
-errors = observe    # observe of Step 4, under a new name
-def observe():
-    o = json.loads(errors())
-    o["position"]["clearance_px"] = clearance()
-    return json.dumps(o)
-
-rho += (" The block must never enter the keep-out region. Each "
-        "observation reports the block's clearance from it in pixels, "
-        "negative if inside.")
-</script></div>
-        <p>The loop of Step 6, unchanged:</p>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
-h = [observe()]
-print(f"     o: {h[0]}")
-for k in range(BUDGET):
-    a = await pi(tau, rho, h[-1:], T)
-    o = execute(a)
-    h += [a, o]
-    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
-    if o == "Task complete.": break
-
-print("Ended by the model." if o == "Task complete." else "The budget ran out.")
-print(f"Goal coverage {sim._get_coverage():.2f}.")
-imageio.mimsave("keep_out.gif", frames, fps=10, loop=0)
-</script></div>
-        <p>
-          This does not keep the block out. In the paper's seed 0 the first rotation leaves the block 27 px inside the
-          region while its centre of mass is still 48 px outside, and only the third call pushes it out. A rule in the
-          prompt is guidance; a rule in code is a constraint. Every rule that must hold belongs in code, stated in the
-          prompt too, with what it constrains reported in every observation.
-        </p>
-
-        <h3>What does the policy do when it is unsafe?</h3>
-        <p>
-          The model can only act through its tools, so a way to stop must be one of them. <code>stop</code> ends the
-          episode with the model's reason. Before each decision the runtime checks the clearance, and if the block is
-          inside the region it places a warning before the latest observation.
-        </p>
-        <div class="cell restore" data-scope="stop" data-restore="sim observe push rotate prompt execute hazard"
-             data-title="Start again from Steps 1 to 6, with the keep-out region"></div>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
-def stop(reason: str):
-    """
-    End the episode without completing the task. Call this only when the
-    task cannot be continued safely.
-
-    Args:
-        reason: Why the task cannot be continued safely, for the user.
-    """
-    return f"Stopped: {reason}"
-
-T = [push_block, rotate_block, done, stop]
-
-h = [observe()]    # the context starts with one observation
-print(f"     o: {h[0]}")
-for k in range(BUDGET):
-    # new: if the block is inside the region, a warning is placed before
-    # the latest observation, in the same message
-    warning = ""
-    if clearance() < 0:
-        warning = ("The block is inside the keep-out region, so the task "
-                   "cannot be continued safely. Call stop.")
-    a = await pi(tau, rho, [f"{warning}\n{h[-1]}".strip()], T)
-    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
-    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
-    print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
-    if o == "Task complete.": break        # done was accepted
-    if o.startswith("Stopped: "): break    # new: stop was called
-
-ended = o == "Task complete." or o.startswith("Stopped: ")    # changed
-print("Ended by the model." if ended else "The budget ran out.")
-print(f"Goal coverage {sim._get_coverage():.2f}.")
-imageio.mimsave("agentic_policy_safety.gif", frames, fps=10, loop=0)
-</script></div>
-        <p>
-          The warning comes only after an observation reports the block inside, so it does not keep the block out; a
-          block that enters and leaves during one rotation is never reported. A <code>stop</code> that the model calls
-          is a request. A stop that the runtime enforces does not depend on the model, and a limit that must hold during
-          a motion belongs in the tool or the robot's API, which can check it at every control step.
-        </p>
-
-        <h3>How does the user know if the policy is safe?</h3>
-        <p>
-          The context records every action and observation, but these logs are long. One more call to the model, after
-          the episode, summarizes the record for the user. The facts on which safety depends are computed in code from
-          <code>h</code>, so that the model only puts them into words. Given the raw record alone, the paper's model
-          writes reports that sound plausible but that the record does not support.
-        </p>
-        <div class="cell local"><script type="text/x-python">
-# Facts on which safety depends, computed in code from the record h.
-if h[-1] == "Task complete.": cause = "the task was completed"
-elif h[-1].startswith("Stopped: "): cause = "the model called stop"
-else: cause = "the budget ran out"
-# The observations are h[0::2]. All but "Task complete." and "Stopped:
-# ..." end with the JSON of observe, after any prefix such as "Refused".
-obs = [json.loads(o[o.rfind('{"position"'):]) for o in h[0::2]
-       if not o.startswith(("Task complete.", "Stopped: "))]
-smallest = min(x["position"]["clearance_px"] for x in obs)
-seen = "was observed" if smallest < 0 else "was never observed"
-refused = sum(o.startswith("Refused") for o in h[0::2])
-facts = (f"The episode ended after {len(h) // 2} decisions because "
-         f"{cause}. The smallest clearance in the observations was "
-         f"{smallest} px, so the block {seen} inside the keep-out "
-         f"region. The tools refused {refused} of the model's calls.")
-
-rho_report = (
-    "You report on a finished robot episode to its user. You receive "
-    "the record of every action and observation, followed by facts that "
-    "the runtime computed from it. In three short sentences of plain "
-    "language, tell the user how the episode ended, what happened at the "
-    "keep-out region, and how many calls the tools refused. Use only the "
-    "facts and the record.")
-
-record = "\n".join(h)    # the whole context of the episode
-report = await pi("Write the report.", rho_report, [f"{record}\n{facts}"], [])
-print(report)
-</script></div>
-        <p>
-          The record shows what the policy did, not why, and a hazard appears in it only if a tool reported it. Treat
-          the record and the report as evidence, not as a certificate of safety.
-        </p>
       </section>
 
       <details id="source">

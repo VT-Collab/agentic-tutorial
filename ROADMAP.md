@@ -34,6 +34,23 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## Dylan's comments (2026-12-01)
+Site (built into docs/, not committed yet):
+- [x] Look: GitHub dark palette (#0d1117 / #161b22 / #30363d / #e6edf3) with Palatino and the orange accent; radii <= 6 px;
+      dark 3D backdrop, dark Push-T arena, GitHub-dark editor colours; logos on light plates
+- [x] Copy button on every code cell, the pseudocode and the sources
+- [x] Run says what a cell defined ("Ran. Defines TOL, observe, complete."); an edit marks later cells to run again
+- [x] "Your Turn: Push-A" moved to the end (section 7); intro says so
+- [x] Section titles in Title Case
+- [x] Home button on the tutorial and showcase; the paper's block diagram (recoloured, text as paths) replaces the
+      homepage loop; new showcase card image (ALOHA, dark)
+Paper (claude_work/paste_guide.md, figures in claude_work/for_overleaf):
+- [x] Fig 1: labels beside the objects, panels 12 pt apart, larger Start/End, "11 decisions, goal coverage 0.98" inside
+- [x] Fig 3 and 4: "decision k = n," / "action call(args)" under each panel; Fig 3 caption explains k = 9 and k = 10
+- [x] Fig 4 placed after the stop example and cited there (and where the region is introduced)
+- [x] Optional orange links: entry 12
+- [ ] Dylan edited Section 6: check entries 7 to 11 against the newest zip
+
 ## Paper figures (planned 2026-11-30; made 2026-11-30)
 - [x] Four figures as SVG + PDF (Palatino embedded) in claude_work/paper_figures (make_figs.py, from the GPU traces
       copied to data/ and showcase screenshots in img/); Overleaf layout in claude_work/for_overleaf;
