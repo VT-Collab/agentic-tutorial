@@ -5,7 +5,7 @@
   "joint_position_actuators.xml",
   "keyframe_ctrl.xml"
  ],
- "faces": 2000,
+ "faces": 8000,
  "files": [
   "LICENSE",
   "README.md",

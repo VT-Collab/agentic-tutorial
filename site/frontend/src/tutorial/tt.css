@@ -22,8 +22,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); }
-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 34vw); height: 100vh; }
-#notebook { overflow-y: auto; padding: 32px 48px 120px; position: relative; }   /* keeps KaTeX and CodeMirror layers inside the column */
+main { display: grid; grid-template-columns: 230px minmax(0, 1fr) minmax(360px, 34vw); height: 100vh; }
+#notebook { overflow-y: auto; padding: 32px 48px 120px; position: relative; scroll-behavior: smooth; }   /* keeps KaTeX and CodeMirror layers inside the column */
 #notebook > * { max-width: 800px; margin-left: auto; margin-right: auto; }
 a { color: var(--accent-dark); }
 .home-btn { display: inline-block; color: var(--ink); text-decoration: none; font-size: 15px; padding: 3px 12px;
@@ -150,3 +150,26 @@ h2 .run-section:hover:not(:disabled) { background: var(--accent); color: var(--o
 .copyable .copy { position: absolute; top: 6px; right: 6px; z-index: 1; font-size: 13px; padding: 2px 10px; border-radius: 6px;
   border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); }
 .copyable pre { margin-top: 0; }
+
+/* side navigation: sections, subsections and steps; green once their code has run */
+#toc { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 16px 10px 40px; min-height: 0; }
+#toc .home-btn { margin: 0 0 12px 6px; }
+#toc ol { list-style: none; margin: 0; padding: 0; }
+#toc li { font-size: 14px; line-height: 1.35; }
+#toc li a { display: block; padding: 3px 8px; border-left: 2px solid transparent; border-radius: 0 4px 4px 0;
+  color: var(--muted); text-decoration: none; }
+#toc li.l2 a { color: var(--ink); margin-top: 10px; }
+#toc li.l3 a { padding-left: 18px; }
+#toc li.l4 a { padding-left: 28px; font-size: 13px; }
+#toc li a:hover { background: var(--panel-2); color: var(--ink); }
+#toc li.current > a { border-left-color: var(--accent); background: var(--panel-2); color: var(--accent-dark); }
+#toc li.ran > a { color: var(--green); }
+#toc li.ran > a::after { content: " \2713"; }
+@media (max-width: 1250px) {      /* no room for the list: Home stays, fixed in the corner */
+  main { grid-template-columns: minmax(0, 1fr) minmax(360px, 34vw); }
+  #toc { position: fixed; top: 10px; left: 10px; z-index: 20; padding: 0; border: 0; background: none; overflow: visible; }
+  #toc .home-btn { margin: 0; }
+  #toc ol { display: none; }
+  #notebook header { padding-top: 34px; }
+}
+@media (max-width: 1000px) { main { grid-template-columns: 1fr; } }

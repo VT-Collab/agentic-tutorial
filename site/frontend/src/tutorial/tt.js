@@ -297,9 +297,10 @@ for (const el of document.querySelectorAll(".cell")) {
 function stale(cell) {
   const i = cells.indexOf(cell);
   for (const c of cells.slice(i)) {
-    if (c === cell || c.scope === cell.scope || cell.scope === "base") c.ran = false;
+    if (c === cell || c.scope === cell.scope || cell.scope === "base") c.ran = c.done = false;
   }
   cell.el.querySelector(".state").textContent = "";
+  refreshToc();
 }
 
 function copyButton(button, getText) {
@@ -335,6 +336,53 @@ function ranText(code) {
   const shown = names.slice(0, 5).join(", ") + (names.length > 5 ? `, and ${names.length - 5} more` : "");
   return `Ran. Defines ${shown}.`;
 }
+
+// --- side navigation -------------------------------------------------------------------------
+// One entry per section, subsection and step, linked to its heading. An entry turns green once every cell in it
+// has run (since its last edit); the entry for what is on screen is highlighted.
+const toc = [];
+{
+  const nodes = [...document.querySelectorAll("#notebook h2, #notebook h3, #notebook h4, #notebook .cell")]
+    .filter((el) => !el.closest("#source"));
+  let n = 0;
+  nodes.forEach((el, i) => {
+    if (el.classList.contains("cell")) return;
+    const level = +el.tagName[1];
+    const mine = [];
+    for (const other of nodes.slice(i + 1)) {
+      if (other.classList.contains("cell")) { const c = cells.find((x) => x.el === other); if (c) mine.push(c); }
+      else if (+other.tagName[1] <= level) break;
+    }
+    el.id ||= `part-${++n}`;
+    const title = [...el.childNodes].filter((x) => x.nodeName !== "BUTTON").map((x) => x.textContent).join(" ")
+      .replace(/\s+/g, " ").trim();
+    const li = Object.assign(document.createElement("li"), { className: `l${level}` });
+    li.append(Object.assign(document.createElement("a"), { href: `#${el.id}`, textContent: title }));
+    $("toc-list").append(li);
+    toc.push({ el, li, cells: mine });
+  });
+}
+
+function refreshToc() {
+  for (const t of toc) {
+    const need = t.cells.filter((c) => !c.optional || c.chosen);
+    t.li.classList.toggle("ran", need.length > 0 && need.every((c) => c.done));
+  }
+}
+
+let spying = false;
+$("notebook").addEventListener("scroll", () => {
+  if (spying) return;
+  spying = true;
+  requestAnimationFrame(() => {
+    spying = false;
+    const top = $("notebook").getBoundingClientRect().top + 90;
+    let current = toc[0];
+    for (const t of toc) if (t.el.getBoundingClientRect().top <= top) current = t;
+    for (const t of toc) t.li.classList.toggle("current", t === current);
+    current?.li.scrollIntoView({ block: "nearest" });
+  });
+});
 
 // --- run all / run section ------------------------------------------------------------------
 // Runs cells in order (each with what it needs), stopping at the first error or at Stop. Run all skips
@@ -435,7 +483,9 @@ async function runOne(cell) {
   const error = await runPython(cell.view.state.doc.toString(), out);
   cell.el.classList.remove("running");
   cell.ran = !error;
+  if (!error) cell.done = true;
   state.textContent = error ? "" : ranText(cell.view.state.doc.toString());
+  refreshToc();
   if (error) {
     out.hidden = false;
     out.classList.add("error");

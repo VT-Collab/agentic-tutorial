@@ -34,6 +34,17 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## Site round 3 (2026-12-01)
+- [x] Home: cards are the links (no Start/Open/GitHub lines); no "Run it on your machine"; no diagram image;
+      top buttons = arXiv, Collab, TEA Lab
+- [x] Tutorial: side nav (sections, subsections, steps; sticky; current part highlighted; green once all its cells
+      ran since their last edit); Home at the top of the nav, fixed in the corner below 1250 px
+- [x] Showcase: re-vendored every robot at <= 8000 faces per mesh (was 2000; 19 -> 39 MB, G1 14 MB) and the viewer
+      uses crease-angle normals (30 deg) instead of smoothing every shared vertex. Tests 35 pass
+- [ ] arXiv button: needs the paper's arXiv ID (shows "arXiv (soon)" until then)
+
+Paper: Ben did not take the [H] figure fix (v14 stays as is).
+
 ## Dylan's comments (2026-12-01)
 Site (built into docs/, not committed yet):
 - [x] Look: GitHub dark palette (#0d1117 / #161b22 / #30363d / #e6edf3) with Palatino and the orange accent; radii <= 6 px;
@@ -49,7 +60,10 @@ Paper (claude_work/paste_guide.md, figures in claude_work/for_overleaf):
 - [x] Fig 3 and 4: "decision k = n," / "action call(args)" under each panel; Fig 3 caption explains k = 9 and k = 10
 - [x] Fig 4 placed after the stop example and cited there (and where the region is introduced)
 - [x] Optional orange links: entry 12
-- [ ] Dylan edited Section 6: check entries 7 to 11 against the newest zip
+- [x] v13 checked: it has the first-round figures/captions; Section 6 typos fixed by Dylan. paste_guide.md rewritten
+      against v13 (replace figures, two captions, move Figure 4 after Code 20 and cite it there); Figure 5
+      recaptured in the dark theme. Test build: claude_work/v13_with_new_figures.pdf
+- [ ] Figure 5's tools panel prints at ~5 pt: crop it to a few tools at a larger size, or redraw it as text (ask Ben)
 
 ## Paper figures (planned 2026-11-30; made 2026-11-30)
 - [x] Four figures as SVG + PDF (Palatino embedded) in claude_work/paper_figures (make_figs.py, from the GPU traces

@@ -3,8 +3,10 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 
 const ROBOT_TINT = 0xb4b8bd;
+const CREASE = (30 * Math.PI) / 180;
 
 export class Viewer {
   constructor(canvas) {
@@ -225,10 +227,11 @@ export class Viewer {
     else if (v.geom === "cylinder") put(new THREE.CylinderGeometry(v.radius, v.radius, v.length, 64, 1), true);
     else if (v.geom === "capsule") put(new THREE.CapsuleGeometry(v.radius, v.length, 12, 48), true);
     else if (v.geom === "mesh" && v.vert) {        // MuJoCo: the mesh arrives as arrays
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute("position", new THREE.BufferAttribute(v.vert, 3));
-      geom.setIndex(new THREE.BufferAttribute(v.face, 1));
-      geom.computeVertexNormals();
+      const shared = new THREE.BufferGeometry();
+      shared.setAttribute("position", new THREE.BufferAttribute(v.vert, 3));
+      shared.setIndex(new THREE.BufferAttribute(v.face, 1));
+      // smooth across gentle curves, sharp at CAD edges (smoothing every shared vertex blurs the edges)
+      const geom = toCreasedNormals(shared, CREASE);
       mat.side = THREE.DoubleSide;        // some CAD parts are open shells
       put(geom);
     }

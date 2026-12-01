@@ -19,31 +19,27 @@
       </p>
       <p class="authors">Benjamin A. Christie, Simon Stepputtis, Dylan P. Losey &middot; Virginia Tech</p>
       <div class="actions">
-        <a class="btn primary" href="tutorial/">Start the tutorial</a>
-        <a class="btn" href="showcase/">Open the showcase</a>
-        <a class="btn" href="https://github.com/VT-Collab/agentic-tutorial/tree/main/code">Code</a>
+        <span class="btn off" title="The paper goes on arXiv soon">arXiv (soon)</span>
+        <a class="btn" href="https://collab.me.vt.edu">Collab</a>
+        <a class="btn" href="https://tealab.ai">TEA Lab</a>
       </div>
     </div>
   </header>
 
   <main class="wrap">
-    <img class="block" src="img/block.svg" alt="Block diagram of an agentic policy, from the paper: the model and the harness (runtime, tools, prompt); the model writes actions, the runtime executes them with the tools on the robot, and observations return to the model's context" />
-
     <div class="cards">
       <a class="card" href="tutorial/">
         <div class="pic pusht"><img src="img/pusht.svg" alt="Push-T: a robot disc, a T-shaped block and its green goal pose" /></div>
         <div class="body">
-          <h2>Tutorial</h2>
+          <h2>Start the tutorial</h2>
           <p>Build the paper's Push-T policy step by step, then take on grounding, learning and safety. Runs in your browser.</p>
-          <span>Start &rarr;</span>
         </div>
       </a>
       <a class="card" href="showcase/">
         <div class="pic"><img src="img/showcase.webp" alt="ALOHA, two arms at a table, handing a block from one arm to the other" /></div>
         <div class="body">
-          <h2>Showcase</h2>
+          <h2>Open the showcase</h2>
           <p>The paper's agentic policy on arms, a humanoid and a mobile robot in MuJoCo. See its tools, let it save skills, and correct it.</p>
-          <span>Open &rarr;</span>
         </div>
       </a>
       <a class="card" href="https://github.com/VT-Collab/agentic-tutorial/tree/main/code">
@@ -54,23 +50,11 @@ Goal coverage 0.98.
 done
 relations: ..., on(red cube, green cube)</pre></div>
         <div class="body">
-          <h2>Code</h2>
+          <h2>GitHub</h2>
           <p>A Python package with the agentic loop, Push-T and the arm. Use your own models and robots.</p>
-          <span>GitHub &rarr;</span>
         </div>
       </a>
     </div>
-
-    <section class="local">
-      <h2>Run it on your machine</h2>
-      <div class="cmd">
-        <div class="bar"><span>Python 3.10+</span><button id="copy" type="button">Copy</button></div>
-        <pre id="install">pip install "agentic-policies[all] @ git+https://github.com/VT-Collab/agentic-tutorial#subdirectory=code"
-agentic-policies pusht --seed 0
-agentic-policies arm "put the red cube on the green cube" --viewer</pre>
-      </div>
-      <p class="models">Models: LittleLamb and other Hugging Face models on your GPU, Ollama, OpenRouter, or any OpenAI-compatible server.</p>
-    </section>
   </main>
 
   <footer>
@@ -80,13 +64,5 @@ agentic-policies arm "put the red cube on the green cube" --viewer</pre>
       <p>Collaborative Robotics Lab and Thinking Embodied Agents Lab, Virginia Tech</p>
     </div>
   </footer>
-  <script type="module">
-    const b = document.getElementById("copy");
-    b.onclick = async () => {
-      try { await navigator.clipboard.writeText(document.getElementById("install").textContent); b.textContent = "Copied"; }
-      catch { b.textContent = "Select and copy"; }
-      setTimeout(() => { b.textContent = "Copy"; }, 1500);
-    };
-  </script>
 </body>
 </html>
