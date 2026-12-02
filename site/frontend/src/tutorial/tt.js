@@ -179,6 +179,7 @@ async function handle(m) {
         modelLoaded(req.model);
       } catch (err) {
         error = String(err.message || err);
+        if (err.gpu) $("model-state").textContent = error;
       }
       setPy("running…");
       reply(text, error);
@@ -568,6 +569,8 @@ function showModel() {
   }
 }
 $("model").onchange = showModel;
+
+models.setGpuAdvice("Pick LittleLamb on your CPU in the model menu instead: slower, but it doesn't use the GPU.");
 
 async function setupModelCard() {
   if (COLAB_URL) { $("colab").href = COLAB_URL; $("colab").hidden = false; }

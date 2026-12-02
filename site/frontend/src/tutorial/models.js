@@ -40,6 +40,7 @@ export function load(name, onProgress, opts = {}) {
         engines[name] = await withWatchdog((arm) => once(name, spec, g, (p) => { arm(); onProgress?.(p); }, opts));
         return engines[name];
       } catch (err) {
+        if (/compatible GPU/i.test(String(err?.message || err)) || gpuLost(err)) throw gpuFail(`${name} couldn't start on the GPU.`);
         if (attempt > RETRIES || !retryable(err)) throw new Error(describe(err));
         onProgress?.({ progress: 0, text: `The download was interrupted (${describe(err)}). Retrying, attempt ${attempt + 1} of ${RETRIES + 1}…` });
         await sleep(2000 * attempt);
@@ -399,9 +400,14 @@ function drop(name) {
   delete loading[name];
 }
 
+// What to suggest when the GPU keeps failing; each page sets its own
+let gpuAdvice = "Reload the page, or pick a model that doesn't run on the GPU.";
+export const setGpuAdvice = (text) => { gpuAdvice = text; };
+const gpuFail = (msg) => Object.assign(new Error(`${msg} ${gpuAdvice}`), { gpu: true });
+const MAX_DROPS = 3;
+let drops = 0;           // this session, all requests
+
 // After a GPU crash the browser can withhold the GPU for a few seconds, or for the rest of the session.
-const NO_GPU_AFTER_DROP = (name) => `The GPU dropped ${name} and the browser hasn't given it back. Reload the page, `
-  + "or pick a model that doesn't run on the GPU.";
 async function gpuBack() {
   for (let i = 0; i < 10; i++) {
     try { if (await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" })) return true; } catch {}
@@ -412,16 +418,16 @@ async function gpuBack() {
 
 export async function chat(req, onProgress) {
   if (!remote(req.model)) {
-    for (let attempt = 0; ; attempt++) {
+    for (;;) {
       const engine = await load(req.model, onProgress, { context: req.context });
       try {
         return await engine.chat(req);
       } catch (err) {
         if (!gpuLost(err)) throw err;
-        if (attempt > 0) throw new Error(`The GPU dropped ${req.model} again; it may be short of memory. Close other tabs, or pick a model that doesn't run on the GPU.`);
-        onProgress?.({ progress: 0, text: `The GPU dropped ${req.model}. Reloading it…` });
         drop(req.model);
-        if (!(await gpuBack())) throw new Error(NO_GPU_AFTER_DROP(req.model));
+        if (++drops >= MAX_DROPS) throw gpuFail(`The GPU has dropped ${req.model} ${drops} times.`);
+        onProgress?.({ progress: 0, text: `The GPU dropped ${req.model}. Reloading it…` });
+        if (!(await gpuBack())) throw gpuFail(`The GPU dropped ${req.model} and the browser hasn't given it back.`);
       }
     }
   }
@@ -439,6 +445,5 @@ function describe(err) {
   const s = String(err?.message || err);
   if (/PARTIAL_TRANSFER|partial/i.test(s)) return "the connection dropped mid-file";
   if (/NS_ERROR_NET|NetworkError|Failed to fetch|ERR_|input stream/i.test(s)) return "a network error";
-  if (/compatible GPU/i.test(s)) return "The browser gave this page no GPU. Reload the page, or pick a model that doesn't run on the GPU.";
   return s.replace(/^\[Exception\.\.\.\s*"?/, "").slice(0, 160);
 }

@@ -27,6 +27,7 @@ let reviewTimer = null;
 const OPENROUTER_PICKS = ["openai/gpt-oss-120b", "deepseek/deepseek-v4.1-flash", "z-ai/glm-5.3",
   "google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free"];
 const PAGE_MODEL = "Qwen3-4B";
+models.setGpuAdvice("Pick an OpenRouter or Ollama model instead, or reload the page.");
 const modelInfo = new Map();       // select value -> { vision, tools }
 let ollamaModels = null;
 let gpu = null;
