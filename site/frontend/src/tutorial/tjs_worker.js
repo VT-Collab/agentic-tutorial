@@ -130,13 +130,21 @@ self.onmessage = async ({ data: m }) => {
       if (store) {
         const file = `onnx/model${m.dtype === "fp32" ? "" : `_${m.dtype}`}.onnx`;
         const url = `${T.env.remoteHost.replace(/\/$/, "")}/${m.repo}/resolve/${encodeURIComponent(m.revision)}/${file}`;
-        if (await prefetch(store, url, file)) Object.assign(T.env, { useCustomCache: true, customCache: pieceCache(store) });
+        if (await prefetch(store, url, file)) {
+          Object.assign(T.env, { useCustomCache: true, customCache: pieceCache(store) });
+          postMessage({ type: "cached" });       // from here on the weights are read from the cache, not downloaded
+        }
       }
       tok = await T.AutoTokenizer.from_pretrained(m.repo, { revision: m.revision, progress_callback });
       model = await T.AutoModelForCausalLM.from_pretrained(m.repo, { revision: m.revision, dtype: m.dtype, device: m.device, progress_callback });
       if (!tok.chat_template) {
-        const r = await fetch(`https://huggingface.co/${m.repo}/resolve/${m.revision}/chat_template.jinja`);
-        if (!r.ok) throw new Error(`no chat template in ${m.repo} (${r.status})`);
+        const url = `${T.env.remoteHost.replace(/\/$/, "")}/${m.repo}/resolve/${m.revision}/chat_template.jinja`;
+        let r = store && (await store.match(url));
+        if (!r) {
+          r = await fetch(url);
+          if (!r.ok) throw new Error(`no chat template in ${m.repo} (${r.status})`);
+          await store?.put(url, r.clone()).catch(() => {});
+        }
         template = await r.text();
       }
       stopper = new T.InterruptableStoppingCriteria();

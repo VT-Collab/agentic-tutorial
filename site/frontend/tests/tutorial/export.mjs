@@ -1,5 +1,7 @@
 // The page's "Download script", from the original cells: prints the exported .py.
 //   node tutorial/export.mjs > tutorial.py      (from site/frontend/tests)
+// With --steps: Steps 1-6 only (sections 1-3, without the cells that just print), the repo's agentic_policy.py.
+//   node tutorial/export.mjs --steps > ../../../agentic_policy.py
 import fs from "node:fs";
 import { buildScript } from "../../src/tutorial/script.js";
 
@@ -16,6 +18,26 @@ for (const m of page.matchAll(re)) {
   if (attrs.restore) code = attrs.restore.split(/\s+/).map((id) => byId[id]).join("\n\n");
   if (attrs.id) byId[attrs.id] = code;
   if (diy || cls.includes("optional")) continue;
-  parts.push({ section, code });
+  parts.push({ section, code, local: cls.includes("local") });
 }
-process.stdout.write(buildScript(parts));
+
+const STEPS = `"""Agentic policies on Push-T: Steps 1 to 6 of the tutorial, the paper's code in one script.
+https://collab.me.vt.edu/agentic-tutorial/tutorial/
+
+Setup (Python 3.12):
+    pip install gym-pusht==0.1.8 imageio==2.38.2
+    pip install torch==2.15.0 transformers==5.23.0
+Run: python agentic_policy.py    (prints each decision, saves agentic_policy.gif)
+
+Another model: set MODEL to a chat model on Hugging Face that writes tool calls
+(e.g. "Qwen/Qwen3-4B"). For a model behind an API (OpenAI-compatible, Ollama),
+rewrite pi() alone: it gets the task, the prompt, the context and the tools,
+and returns the model's text. execute() runs the JSON tool call in that text.
+"""
+`;
+if (process.argv[2] === "--steps") {
+  const steps = parts.filter((p) => Number(p.section.split(" ")[0]) <= 3 && !p.local);
+  process.stdout.write(buildScript(steps).replace(/^"""[\s\S]*?"""\n/, STEPS));
+} else {
+  process.stdout.write(buildScript(parts));
+}

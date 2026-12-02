@@ -64,5 +64,7 @@ footer .wrap { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
 .logo:hover img { outline: 2px solid var(--accent); }
 footer img { height: 44px; width: auto; background: #e6edf3; padding: 4px 8px; border-radius: 6px; box-sizing: content-box; }   /* the logos are drawn for light backgrounds */
 footer p { margin: 0; color: var(--muted); font-size: 15px; }
+footer .wrap + .wrap { margin-top: 18px; }
+footer p a { color: var(--accent); }
 
 @media (max-width: 900px) { .cards { grid-template-columns: 1fr; } h1 { font-size: 46px; } .hero { padding-top: 48px; } }

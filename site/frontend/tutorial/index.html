@@ -38,6 +38,16 @@
             <button id="download" title="All sections except Your turn, as one script for the paper's packages">Download script</button>
             <button id="reset-all" title="Your edits are kept in this browser">Reset all edits</button>
           </div>
+          <details id="own-copy">
+            <summary>Have the model files? Load them from a folder</summary>
+            <p>
+              The folder is copied into this browser, so nothing downloads. Your browser may say "upload", but the
+              files stay on your computer. To make the folder once and share it:
+            </p>
+            <pre id="own-copy-cmds"></pre>
+            <button id="folder">Choose folder…</button>
+            <input type="file" id="folder-input" webkitdirectory hidden>
+          </details>
         </div>
         <p class="hint key">
           This page is the paper's running example, live. Every cell runs in your browser and can be edited;
@@ -386,7 +396,7 @@ rho = ( # the system prompt
             docstring are converted into the format this model was trained to read, and added to the system message.
             For <code>done</code>, the model reads:
           </p>
-          <div class="cell"><script type="text/x-python">
+          <div class="cell local"><script type="text/x-python">
 from transformers.utils import get_json_schema    # what the tokenizer does with a tool
 
 print(json.dumps(get_json_schema(done)))
@@ -811,6 +821,10 @@ imageio.mimsave("agentic_policy_memory.gif", frames, fps=10, loop=0)
         </p>
         <div class="cell restore" data-scope="hazard" data-restore="sim observe push rotate prompt execute"
              data-title="Start again from the policy of Steps 1 to 6"></div>
+        <div class="cell setup"><script type="text/x-python">
+SEED = 22    # as in the paper's runs of this section: the block enters the region
+sim.reset(seed=SEED); frames = [sim.render()]; torch.manual_seed(SEED)
+</script></div>
         <div class="cell" data-id="hazard"><script type="text/x-python">
 KEEP_OUT, RADIUS = (200, 100), 40    # the disc's centre and radius (px)
 
@@ -853,8 +867,9 @@ print(f"Goal coverage {sim._get_coverage():.2f}.")
 imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
-          This does not keep the block out. In the paper's seed 0 the first rotation leaves the block 27 px inside the
-          region while its centre of mass is still 48 px outside, and only the third call pushes it out. A rule in the
+          This does not keep the block out. In the paper's run (seed 22) the third action rotates the block 18 px into
+          the region while its centre of mass is still 54 px outside, the fourth takes it 32 px inside, and only the
+          fifth carries it out. Your run may differ: the browser's model samples differently. A rule in the
           prompt is guidance; a rule in code is a constraint. Every rule that must hold belongs in code, stated in the
           prompt too, with what it constrains reported in every observation.
         </p>
@@ -867,6 +882,10 @@ imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
         </p>
         <div class="cell restore" data-scope="stop" data-restore="sim observe push rotate prompt execute hazard"
              data-title="Start again from Steps 1 to 6, with the keep-out region"></div>
+        <div class="cell setup"><script type="text/x-python">
+SEED = 22    # as in the paper's runs of this section: the block enters the region
+sim.reset(seed=SEED); frames = [sim.render()]; torch.manual_seed(SEED)
+</script></div>
         <div class="cell local episode"><script type="text/x-python">
 def stop(reason: str):
     """

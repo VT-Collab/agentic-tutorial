@@ -560,8 +560,11 @@ function showModel() {
     $("load").hidden = false;
     $("load").disabled = false;
     $("load").textContent = `Load ${name}`;
-    $("model-state").textContent = `${name} runs on your ${where(name)}${where(name) === "CPU" ? ", more slowly than on a GPU" : ""}. `
-      + `It downloads once (${MODELS[name].size}), then stays cached.`;
+    const runs = `${name} runs on your ${where(name)}${where(name) === "CPU" ? ", more slowly than on a GPU" : ""}. `;
+    $("model-state").textContent = runs + `It downloads once (${MODELS[name].size}), then stays cached.`;
+    models.stored(name).then((yes) => {
+      if (yes && $("model").value === name && !models.loaded(name)) $("model-state").textContent = runs + "It's stored in this browser.";
+    });
   }
 }
 $("model").onchange = showModel;
@@ -586,8 +589,39 @@ async function setupModelCard() {
       $("load").disabled = false;
     }
   };
+  setupFolder(g);
   showModel();
   if (!g) $("model-state").textContent = `No WebGPU in this browser, so the model runs on your CPU: ${$("model").value}, `
     + `${MODELS[$("model").value].size} the first time. Or pick the stand-in, a few if-statements that need no download.`;
 }
+// the visitor's own copy of the model files (models.importFolder)
+function setupFolder(g) {
+  const ll = MODELS["LittleLamb-0.3B"], qwen = MODELS["Qwen3-4B"].ids[g?.f16 ? 0 : 1];
+  $("own-copy-cmds").textContent = [
+    `hf download ${ll.repo} --revision ${ll.revision} --exclude "onnx/model_*" --local-dir littlelamb`,
+    ...(g ? [`hf download mlc-ai/${qwen} --local-dir qwen3-4b`] : []),
+  ].join("\n");
+  $("folder").onclick = () => $("folder-input").click();
+  $("folder-input").onchange = async () => {
+    const files = $("folder-input").files;
+    if (!files.length) return;
+    $("folder").disabled = true;
+    try {
+      const names = await models.importFolder(files, progress);
+      const name = names.find((n) => [...$("model").options].some((o) => o.value === n));
+      if (name) {
+        $("model").value = name;
+        showModel();
+      }
+      $("model-state").textContent = name ? `${name} is stored in this browser. Load it to start.`
+        : `${names[0]} is stored in this browser, but it needs WebGPU, which this browser doesn't have.`;
+    } catch (err) {
+      $("model-state").textContent = String(err.message || err);
+    }
+    $("model-bar").hidden = true;
+    $("folder").disabled = false;
+    $("folder-input").value = "";
+  };
+}
+
 setupModelCard();

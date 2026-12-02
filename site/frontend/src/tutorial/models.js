@@ -4,6 +4,7 @@
 // Ollama ("ollama:<name>"). No server sees a key.
 import { MODELS, WEBLLM } from "./models_config.js";
 
+const HF = "https://huggingface.co";
 const RETRIES = 4;
 const STALL_MS = 90_000;    // no progress for this long: restart the download
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -63,10 +64,13 @@ async function withWatchdog(start) {
 
 // --- WebLLM ----------------------------------------------------------------------------------
 async function loadWebLLM(name, spec, g, onProgress, opts) {
-  const { CreateWebWorkerMLCEngine } = await import(/* @vite-ignore */ WEBLLM);
+  const { CreateWebWorkerMLCEngine, hasModelInCache } = await import(/* @vite-ignore */ WEBLLM);
+  // the f16 weights need shader-f16; any GPU runs the f32 ones, so use those if they're the ones in the cache
+  let id = spec.ids[g.f16 ? 0 : 1];
+  if (g.f16 && !(await hasModelInCache(id).catch(() => false)) && (await hasModelInCache(spec.ids[1]).catch(() => false))) id = spec.ids[1];
   const worker = new Worker(new URL("./llm_worker.js", import.meta.url), { type: "module" });
   try {
-    const engine = await CreateWebWorkerMLCEngine(worker, spec.ids[g.f16 ? 0 : 1], {
+    const engine = await CreateWebWorkerMLCEngine(worker, id, {
       initProgressCallback: (r) => onProgress({ progress: r.progress || 0, text: webllmText(name, r) }),
     }, opts.context ? { context_window_size: opts.context } : undefined);
     let queue = Promise.resolve();       // one generation at a time: overlapping ones share GPU buffers
@@ -127,18 +131,24 @@ function webllmText(name, r) {
 // --- Transformers.js ---------------------------------------------------------------------------
 function loadTransformers(name, spec, g, onProgress) {
   const worker = new Worker(new URL("./tjs_worker.js", import.meta.url), { type: "module" });
-  const files = {};          // file -> [loaded, total] bytes
+  let files = {};            // file -> [loaded, total] bytes
+  let cached = false;        // the weights are in the cache: progress is a read from disk
   let nextId = 0;
   const pending = new Map();
   return new Promise((resolve, reject) => {
     worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || "the model worker crashed")); };
     worker.onmessage = ({ data: m }) => {
-      if (m.type === "progress") {
+      if (m.type === "cached") {
+        cached = true;
+        files = {};
+      } else if (m.type === "progress") {
         const p = m.p;
         if (p.status === "progress" && p.total) files[p.file] = [p.loaded, p.total];
         const [got, all] = Object.values(files).reduce(([a, b], [x, y]) => [a + x, b + y], [0, 0]);
         if (p.status === "progress" && all) {
-          onProgress({ progress: got / all, text: `Downloading ${name}: ${Math.round(got / 1e6)} MB, ${Math.round((100 * got) / all)}%` });
+          const pct = Math.round((100 * got) / all);
+          onProgress({ progress: got / all, text: cached ? `Loading ${name} from this browser: ${pct}%`
+            : `Downloading ${name}: ${Math.round(got / 1e6)} MB, ${pct}%` });
         } else if (p.status === "done" && all && got >= all) {
           onProgress({ progress: 1, text: `Loading ${name}…` });
         }
@@ -165,6 +175,92 @@ function loadTransformers(name, spec, g, onProgress) {
     worker.postMessage({ type: "load", repo: spec.repo, revision: spec.revision, device: spec.device || "webgpu",
       dtype: spec.dtypes[g?.f16 ? 0 : 1] });
   });
+}
+
+// Whether the model's weights are already in this browser's cache (downloaded or copied from a folder).
+export async function stored(name) {
+  const spec = MODELS[name];
+  try {
+    if (spec?.engine === "transformers") {
+      const url = `${HF}/${spec.repo}/resolve/${spec.revision}/${spec.weights.path}`;
+      const store = await caches.open("transformers-cache");
+      return !!((await store.match(url)) || (await store.match(`${url}?parts`)));
+    }
+    if (spec?.engine === "webllm") {
+      const store = await caches.open("webllm/model");
+      for (const id of spec.ids) if (await store.match(`${HF}/mlc-ai/${id}/resolve/main/tensor-cache.json`)) return true;
+    }
+  } catch {}
+  return false;
+}
+
+// --- the visitor's own copy -----------------------------------------------------------------------
+// A folder from `hf download` (or copied from someone who ran it). Its files go into the browser cache under the
+// URLs the libraries would download them from, so loading the model finds them there. Returns the menu names it serves.
+const hidden = (path) => path.split("/").some((part) => part.startsWith("."));
+
+export async function importFolder(fileList, onProgress) {
+  const files = new Map();
+  for (const f of fileList) {
+    const path = (f.webkitRelativePath || f.name).split("/").slice(1).join("/") || f.name;   // drop the folder's own name
+    if (!hidden(path) && path !== "README.md") files.set(path, f);
+  }
+  const missing = (need) => need.filter((p) => !files.has(p));
+  let plan, names;
+  if (files.has("mlc-chat-config.json")) {
+    const cfg = JSON.parse(await files.get("mlc-chat-config.json").text());
+    const spec = MODELS["Qwen3-4B"];
+    const id = spec.ids.find((i) => i.includes(`-${cfg.quantization}-`));
+    if (cfg.model_type !== "qwen3" || cfg.model_config?.hidden_size !== 2560 || !id) {
+      throw new Error(`This folder holds a different model (${cfg.model_type} ${cfg.quantization}). It needs ${spec.ids.join(" or ")}.`);
+    }
+    if (id === spec.ids[0] && !(await gpuInfo())?.f16) throw new Error(`This GPU can't run ${id}. It needs ${spec.ids[1]}.`);
+    const lost = missing(["tensor-cache.json", "tokenizer.json"]);
+    if (lost.length) throw new Error(`The folder is missing ${lost.join(", ")}.`);
+    const records = JSON.parse(await files.get("tensor-cache.json").text()).records;
+    const bad = records.filter((r) => files.get(r.dataPath)?.size !== r.nbytes).map((r) => r.dataPath);
+    if (bad.length) throw new Error(`${bad.length} weight files are missing or incomplete (${bad.slice(0, 3).join(", ")}${bad.length > 3 ? ", …" : ""}).`);
+    const base = `${HF}/mlc-ai/${id}/resolve/main/`;
+    plan = [...files].map(([p, f]) => ({ cache: p === "mlc-chat-config.json" ? "webllm/config" : "webllm/model", key: base + p, file: f }));
+    names = ["Qwen3-4B"];
+  } else if ([...files.keys()].some((p) => p.startsWith("onnx/"))) {
+    const spec = MODELS["LittleLamb-0.3B"];
+    const w = files.get(spec.weights.path);
+    if (!w) throw new Error(`The folder has no ${spec.weights.path} (the fp32 weights).`);
+    if (w.size !== spec.weights.bytes) {
+      throw new Error(`${spec.weights.path} is ${w.size} bytes; the pinned LittleLamb is ${spec.weights.bytes}. Download revision ${spec.revision.slice(0, 7)}.`);
+    }
+    const lost = missing(["config.json", "tokenizer.json", "tokenizer_config.json"]);
+    if (lost.length) throw new Error(`The folder is missing ${lost.join(", ")}.`);
+    const base = `${HF}/${spec.repo}/resolve/${spec.revision}/`;
+    plan = [...files].filter(([p]) => !p.startsWith("onnx/") || p === spec.weights.path)
+      .map(([p, f]) => ({ cache: "transformers-cache", key: base + p, file: f }));
+    names = ["LittleLamb-0.3B", "LittleLamb-0.3B-CPU"];
+  } else {
+    throw new Error("This folder holds neither LittleLamb (onnx/model.onnx) nor Qwen3-4B (mlc-chat-config.json).");
+  }
+
+  const total = plan.reduce((a, { file }) => a + file.size, 0);
+  let copied = 0;
+  for (const { cache, key, file } of plan) {
+    const store = await caches.open(cache);
+    const counted = file.stream().pipeThrough(new TransformStream({
+      transform(chunk, out) {
+        copied += chunk.length;
+        onProgress?.({ progress: copied / total, text: `Copying ${names[0]} into this browser: ${Math.round(copied / 1e6)} MB, ${Math.round((100 * copied) / total)}%` });
+        out.enqueue(chunk);
+      },
+    }));
+    try {
+      await store.put(key, new Response(counted, { headers: { "content-length": String(file.size), "content-type": "application/octet-stream" } }));
+    } catch (err) {
+      throw new Error(`The browser couldn't keep ${file.name} (${err.message}). It needs ${(total / 1e9).toFixed(1)} GB free on disk.`);
+    }
+    if (cache === "transformers-cache") {             // pieces of an earlier, unfinished download
+      for (const r of await store.keys()) if (r.url.startsWith(`${key}?part`)) await store.delete(r);
+    }
+  }
+  return names;
 }
 
 // --- off this page ------------------------------------------------------------------------------

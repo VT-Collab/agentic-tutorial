@@ -133,6 +133,10 @@ h2 .run-section { margin-left: auto; font-size: 14px; padding: 3px 12px; border-
   background: var(--panel); color: var(--accent-dark); font-family: inherit; }
 h2 .run-section:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 .run-batch:disabled { opacity: 0.6; cursor: default; }
+#own-copy summary { font-size: 15px; color: var(--muted); cursor: pointer; }
+#own-copy p { font-size: 15px; margin: 8px 0; }
+#own-copy pre { margin: 0 0 10px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; word-break: break-all;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 #model-card .row.tools button { font-size: 14px; padding: 3px 10px; color: var(--muted); }
 #legend { display: flex; gap: 14px; padding: 0 14px 6px; font-size: 13px; color: var(--muted); }
 #legend span { display: flex; align-items: center; gap: 5px; }

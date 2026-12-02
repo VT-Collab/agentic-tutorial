@@ -15,6 +15,7 @@ export const MODELS = {
     repo: "jromarllegue/LittleLamb-ToolCalling-ONNX",
     revision: "0648c524e97cf8c19a190d474427bd986710fda3",
     dtypes: ["fp32", "fp32"],
+    weights: { path: "onnx/model.onnx", bytes: 1504918912 },
     size: "1.5 GB",
   },
   "LittleLamb-0.3B-CPU": {
@@ -24,6 +25,7 @@ export const MODELS = {
     revision: "0648c524e97cf8c19a190d474427bd986710fda3",
     device: "wasm",
     dtypes: ["fp32", "fp32"],
+    weights: { path: "onnx/model.onnx", bytes: 1504918912 },
     size: "1.5 GB",
     secondsPerDecision: 5.3,      // measured on a laptop CPU (Step 6 loop, seed 0)
   },

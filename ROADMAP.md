@@ -34,6 +34,21 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## Slack round 2 (2026-12-02)
+- [x] Loading from the cache was announced as "Downloading" (Dylan, Brave): now "Loading ... from this browser: N%";
+      the model card says "It's stored in this browser" when it is
+- [x] Homepage footer: "Questions or issues? Contact benc00@vt.edu"; NSF logo (from Ben's prelim slides; the official
+      file is behind a license on mediahub.nsf.gov) linking to award 2337884, "Funded in part by the U.S. National
+      Science Foundation, grant #2337884" (NSF: spell out the name on first mention)
+- [x] Safety section on seed 22 (website): a setup cell per scope (hazard, stop) re-seeds and resets
+      Browser CPU: hazard run = the GPU run up to the violation (clearances 53, 31, 32, -18, -32, 17), then 17
+      decisions, 0.97; stop run diverges at decision 2, never enters, completes (19 decisions); report correct
+- [x] Safety example on seed 22 (paper): paste guide 4-8 (numbers from paper_check runs/gpu seed22; v12 policy code
+      = v14), keep-out figure redrawn (decisions 2-4 of the hazard run; stop run in a line below), seed-0 copy kept
+- [x] GitHub: agentic_policy.py at the root (Steps 1-6, from the page's cells: tests/tutorial/export.mjs --steps),
+      README points to it first. Ran it on the CPU with the pinned packages: 13 decisions, coverage 0.93
+- [x] Commit and push (Ben: yes)
+
 ## Slack round (2026-12-01, evening)
 Simon (Firefox, macOS): "Error in input stream" while LittleLamb downloads; each re-run downloads 1.5 GB again.
 Likely cause: coi-serviceworker relayed the download, and Firefox can stop a worker mid-stream.
@@ -44,7 +59,15 @@ Likely cause: coi-serviceworker relayed the download, and Firefox can stop a wor
 - [x] Intro note under the model card: full-size text in an orange-edged box, not muted (Dylan: read as a footnote)
 - [x] Tests (LittleLamb CPU, fresh profiles): Chromium reload at 31% resumed at 471 MB, then the Step 6 loop ran
       (14 decisions, coverage 0.92); Firefox 161 download + same episode (14, 0.92); Firefox restart: from cache, no download
-- [ ] Not done: loading a model from a local file (Simon asked)
+- [x] Load the model from a folder (Simon asked): "Have the model files?" under the model card. models.importFolder
+      copies an `hf download` folder into the caches the libraries read (transformers-cache; webllm/config +
+      webllm/model), keyed by the URLs they would download. Checks: LittleLamb model.onnx size = pinned; Qwen config
+      (qwen3, 2560 hidden, q4f16/q4f32) and every shard's size from tensor-cache.json; q4f16 refused without
+      shader-f16. WebLLM now uses q4f32 if that is the one cached. Commands shown on the page are the tested ones.
+- [x] Tests (Chromium, fresh profile): LittleLamb folder -> stored in 3 s, loaded with no download, Step 6 = 14
+      decisions, 0.92; q4f16 folder refused on a GPU without shader-f16; folder without config.json refused
+- [x] Qwen3-4B q4f32 folder: stored in 4 s, loaded onto WebGPU from the cache with no download. Generation not
+      checked: headless Chromium here has only a software GPU (SwiftShader), too slow for a 4B model
 
 ## Tutorial code = paper code (2026-12-01)
 Why they differed: the browser can't run torch/transformers, so the page used runtime.generate (async, awaited),
