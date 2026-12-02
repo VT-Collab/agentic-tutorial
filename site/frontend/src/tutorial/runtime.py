@@ -9,10 +9,13 @@
 - gymnasium, gym_pusht and imageio: as much of them as the paper's code uses.
 """
 
+import builtins
 import inspect
 import json
+import pathlib
 import re
 import sys
+import time
 import types
 import typing
 
@@ -69,6 +72,38 @@ def manual_seed(n):
 
 class ModelError(Exception):
     """The page's model did not answer (it could not load, or failed). The cell shows the message alone."""
+
+
+class PageError(Exception):
+    """Something the page can't do (read from a keyboard). The cell shows the message alone."""
+
+
+def _no_input(prompt=""):
+    raise PageError("input() can't be used here: this page has no keyboard input. Set the value in the code instead.")
+
+
+builtins.input = _no_input
+
+
+# Pyodide's time.sleep blocks the worker in one call, where the Stop button's interrupt can't reach it: it sleeps
+# in short slices instead, and Stop ends it.
+def _sleep(seconds, _sleep=time.sleep):
+    if seconds < 0:
+        raise ValueError("sleep length must be non-negative")
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+        if js.checkStop():
+            raise KeyboardInterrupt("stopped")
+        _sleep(min(left, 0.05))
+
+
+time.sleep = _sleep
+
+
+def start_again():
+    """Run by the page before a "Start again" cell: Section 5's memory (memory.json) starts empty, as in a new
+    script, so an entry removed from the feedback is gone."""
+    pathlib.Path("memory.json").unlink(missing_ok=True)
 
 
 def generate(model, messages, tools=None, enable_thinking=False, max_new_tokens=64, temperature=0.7,

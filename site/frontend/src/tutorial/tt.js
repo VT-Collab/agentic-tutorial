@@ -130,28 +130,55 @@ function decision(obs, reply) {
 let worker = null;
 let ready = null;
 const pending = new Map();
-let currentOut = null;
+
+// A worker script that can't be fetched fires an error without a message: after a redeploy the tab asks for a
+// file that is gone (or the connection dropped)
+const UPDATED = "the page was updated since you opened it (or the connection dropped): reload the page to continue. Your edits are kept.";
 
 function startWorker() {
-  worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
   ready = new Promise((resolve, reject) => {
-    const fail = (error) => { setPy("Python failed to load"); worker = null; reject(new Error(`Python failed to load: ${error}`)); };
+    let w = null, loaded = false;
+    // a load that fails ends its worker: the next Run starts a new one
+    const fail = (error) => {
+      w?.terminate();
+      if (worker === w) { worker = null; setPy("Python failed to load"); }
+      reject(new Error(`Python failed to load: ${error}`));
+    };
     if (!self.crossOriginIsolated) {     // coi-serviceworker reloads the page once to get here
       return fail(navigator.serviceWorker?.controller ? "reload the page (it needs cross-origin isolation for shared memory)"
         : "this browser did not start the page's service worker, which the page needs for shared memory. Allow site data (cookies) for this site, then reload");
     }
-    worker.onerror = (e) => fail(e.message || "the worker crashed");
-    worker.onmessage = (e) => {
+    w = worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    w.onerror = (e) => {
+      if (!loaded) return fail(e.message || UPDATED);
+      e.preventDefault?.();
+      if (worker === w) restartPython(`Python stopped after an error outside the cell (${e.message || "the worker crashed"}). `
+        + "It starts again at the next Run, and every cell runs again.");
+    };
+    w.onmessage = (e) => {
       const m = JSON.parse(e.data);
-      if (m.type === "ready") { setPy("Python ready"); resolve(); }
+      if (m.type === "ready") { loaded = true; setPy("Python ready"); resolve(); }
       else if (m.type === "failed") fail(m.error);
-      else handle(m);
+      else if (worker === w) handle(m);
     };
     shared = new SharedArrayBuffer(16 + REPLY_BYTES);
     ctrl = new Int32Array(shared, 0, 4);
-    worker.postMessage({ type: "init", files: { "pusht.py": pushtSrc, "runtime.py": runtimeSrc }, shared });
-    worker.postMessage({ type: "model", model: $("model").value });
+    w.postMessage({ type: "init", files: { "pusht.py": pushtSrc, "runtime.py": runtimeSrc }, shared });
+    w.postMessage({ type: "model", model: $("model").value });
   });
+}
+
+// Python's state is gone (its worker failed, or did not stop): the worker ends, the cell that was running gets
+// the reason, and every cell runs again next time, in a new worker.
+function restartPython(why) {
+  worker?.terminate();
+  worker = null;
+  for (const c of cells) c.ran = c.tried = c.done = false;
+  lastScope = null;
+  refreshToc();
+  setPy(why);
+  for (const p of pending.values()) p(why);
+  pending.clear();
 }
 
 // The model's reply, written where the waiting Python worker reads it (see worker.js)
@@ -170,7 +197,7 @@ const setPy = (text) => { $("pystatus").textContent = text; };
 async function handle(m) {
   switch (m.type) {
     case "status": setPy(m.text); break;
-    case "stdout": if (currentOut) { currentOut.hidden = false; currentOut.textContent += m.text + "\n"; } break;
+    case "stdout": if (sink) print(m.text); break;
     case "frame": fresh(); replay = null; live.push(m); if (m.action) steps++; $("t").textContent = steps; break;
     case "decision": fresh(); decision(m.observation, m.reply); break;
     case "episode": addEpisode(partOf(currentCell) || m.name, m.frames); break;
@@ -212,9 +239,39 @@ function fresh() {
   clearLog();
 }
 
+// What a cell printed. A long output keeps its first and last lines, with a count of those left out, and is
+// drawn once per frame: drawing it line by line slowed the page down quadratically and crashed it at 200,000 lines.
+const HEAD = 500, TAIL = 500;
+let sink = null;           // {out, head, tail, skipped, frame} of the cell that runs; the last line may be unfinished
+function print(text) {
+  const [first, ...rest] = text.split("\n");
+  const open = sink.tail.length ? sink.tail : sink.head;
+  open[open.length - 1] += first;
+  for (const line of rest) {
+    if (sink.head.length < HEAD) sink.head.push(line);
+    else sink.tail.push(line);
+  }
+  if (sink.tail.length > 2 * TAIL) { sink.skipped += sink.tail.length - TAIL; sink.tail = sink.tail.slice(-TAIL); }
+  sink.frame ||= requestAnimationFrame(paint);
+}
+function paint() {
+  if (!sink) return;
+  cancelAnimationFrame(sink.frame);
+  sink.frame = 0;
+  const skipped = sink.skipped + Math.max(0, sink.tail.length - TAIL);
+  const text = sink.head.join("\n") + (skipped ? `\n… ${skipped} lines not shown …` : "")
+    + (sink.tail.length ? "\n" + sink.tail.slice(-TAIL).join("\n") : "");
+  if (text) { sink.out.hidden = false; sink.out.textContent = text; }
+}
+
+// Stop: the flag ends a model call at once (runtime.py), SIGINT in Pyodide's interrupt buffer ends any other Python.
+// Python that doesn't return to the interpreter (stuck in a library call) can't see either: after STOP_GRACE its
+// worker is replaced, so the page is never left with every Run button off.
+const STOP_GRACE = 5000;
+const NOT_STARTED = Symbol("not started");
 let nextId = 0;
 let queue = Promise.resolve();
-function runPython(code, out, { quiet = false } = {}) {
+function runPython(code, out, { restore = false } = {}) {
   queue = queue.then(async () => {
     if (!worker) startWorker();
     try {
@@ -222,24 +279,40 @@ function runPython(code, out, { quiet = false } = {}) {
     } catch (err) {
       return err.message;
     }
-    if (stopped && !quiet) return "Stopped.";      // Stop was pressed before this cell started
-    currentOut = out;
-    if (!quiet) clearPending = true;
+    if (stopped) return NOT_STARTED;      // Stop was pressed before this cell started
+    const w = worker;
+    sink = { out, head: [""], tail: [], skipped: 0, frame: 0 };
+    clearPending = true;
     setPy("running…");
     $("stop").hidden = false;
     const id = ++nextId;
+    Atomics.store(ctrl, 2, 0);            // here, not in the worker: a Stop pressed before the cell starts still counts
+    Atomics.store(ctrl, 3, 0);
     const error = await new Promise((resolve) => {
       pending.set(id, resolve);
-      worker.postMessage({ type: "run", id, code });
+      w.postMessage({ type: "run", id, code, restore });
     });
+    paint();
+    sink = null;
     $("stop").hidden = true;
-    setPy("Python ready");
+    if (worker === w) setPy("Python ready");
     return error;
   });
   return queue;
 }
 
-$("stop").onclick = () => { stopped = true; if (ctrl) Atomics.store(ctrl, 2, 1); models.stop(); };
+$("stop").onclick = () => {
+  stopped = true;
+  if (ctrl) Atomics.store(ctrl, 2, 1);
+  if (ctrl && pending.size) Atomics.store(ctrl, 3, 2);     // only into a cell's code: not into Python's own loading
+  models.stop();
+  const w = worker, id = nextId;
+  if (w && pending.has(id)) {
+    setTimeout(() => {
+      if (worker === w && pending.has(id)) restartPython("Stopped. Python did not stop by itself, so it was restarted: every cell runs again next time.");
+    }, STOP_GRACE);
+  }
+};
 
 // One thing runs at a time: while a cell (with the cells it needs), a section or Run all runs, every Run button
 // is off, so two chains never interleave. Stop ends the current cell and keeps the rest of the chain from starting.
@@ -264,10 +337,20 @@ function setBusy(on) {
 // (rotate_block in Push-A) un-chooses the solution below it, so that the reader's code runs next time. The setup
 // and "start again" cells of the section do not, and neither does a click that is ignored because something runs.
 function runClicked(cell) {
+  if (busy || asking) return busyNote(cell);
   return exclusive(() => {
     unchoose(cell);
     return run(cell);
   });
+}
+// A click (Shift+Enter) that is ignored says why, for a moment, in its cell
+function busyNote(cell) {
+  const state = cell.el.querySelector(".state");
+  const was = state.textContent, note = "Not run: something else is running. Wait for it, or press Stop.";
+  if (cell.el.classList.contains("running") || was === note) return false;
+  state.textContent = note;
+  setTimeout(() => { if (state.textContent === note) state.textContent = was; }, 3000);
+  return false;
 }
 const defs = (c) => [...c.view.state.doc.toString().matchAll(/^(?:async\s+)?def\s+(\w+)/gm)].map((m) => m[1]);
 function unchoose(cell) {
@@ -332,8 +415,11 @@ for (const el of document.querySelectorAll(".cell")) {
   const restore = el.classList.contains("restore");
   if (restore) {
     scope = el.dataset.scope;
-    original = "# The paper's code as printed above, run again: a new simulator and the harness of Steps 2 to 5.\n\n"
-      + el.dataset.restore.split(/\s+/).map((id) => byId[id]).join("\n\n");
+    // as printed, not as edited: every Run of this section starts from the same code (see run)
+    original = "# The paper's code as printed above, run again: a new simulator, the model's seed and the harness of\n"
+      + "# Steps 2 to 5. Your edits to these cells are not used here.\n\n"
+      + el.dataset.restore.split(/\s+/).map((id) => byId[id]).join("\n\n")
+      + "\n\ntorch.manual_seed(SEED)";
   }
   // a cell that ends in an episode (Code 10) gives the "run again" cells only its definitions
   if (el.dataset.id) byId[el.dataset.id] = el.dataset.defsUntil ? original.split(el.dataset.defsUntil)[0].trimEnd() : original;
@@ -366,6 +452,20 @@ for (const el of document.querySelectorAll(".cell")) {
   }
   cells.push(cell);
 }
+noteRestores();
+
+// A "start again" fold says, while the reader has edited a cell it repeats, that it runs that cell as printed
+function noteRestores() {
+  for (const c of cells.filter((x) => x.restore)) {
+    const edited = c.el.dataset.restore.split(/\s+/).some((id) => {
+      const from = cells.find((x) => x.el.dataset.id === id);
+      const defs = (code) => (from.el.dataset.defsUntil ? code.split(from.el.dataset.defsUntil)[0].trimEnd() : code);
+      return from && defs(from.view.state.doc.toString()) !== defs(from.original);
+    });
+    c.fold.querySelector("summary").textContent = (c.el.dataset.title || "Setup code")
+      + (edited ? " (the code as printed, without your edits)" : "");
+  }
+}
 
 // "reset" puts a cell back to its original code; on an unedited cell it does nothing (so nothing is marked to run
 // again).
@@ -391,6 +491,7 @@ function stale(cell) {
   if (cell.scope !== "base" && !cell.local) for (const c of cells) if (c.scope === cell.scope) again(c);
   unchoose(cell);
   cell.el.querySelector(".state").textContent = "";
+  if (cell.el.dataset.id) noteRestores();
   refreshToc();
 }
 
@@ -570,10 +671,18 @@ async function run(cell) {
     && (c.scope === cell.scope || (c.scope === "base" && !c.local && !c.episode)));
   // A new episode starts from a fresh simulator and the model's seed, as in a fresh script: whether it is the cell
   // that was clicked or one that runs first (Step 6's episode before a cell that prints from it).
+  // In Steps 1 to 6 that is the reader's Step 2 and Step 3 cells. A later section takes its simulator, the model's
+  // seed and its harness from its "start again" cell, as printed: once an episode has run since that cell, it runs
+  // again, with the section's cells above the episode. Re-running the edited Step 2 there instead made the
+  // episode depend on the button that ran it.
   const episode = [...needed(), cell].find((c) => c.episode);
   if (episode) {
-    for (const c of cells) {
-      if (c.el.dataset.id === "sim" || c.el.dataset.id === "model" || (c.setup && c.scope === episode.scope)) c.ran = c.tried = false;
+    const restore = cells.find((c) => c.restore && c.scope === episode.scope);
+    const used = restore && (!restore.ran || restore.epoch !== epoch);
+    const at = cells.indexOf(episode);
+    for (const [i, c] of cells.entries()) {
+      if ((episode.scope === "base" && (c.el.dataset.id === "sim" || c.el.dataset.id === "model"))
+        || (c.scope === episode.scope && (c.setup || (used && i < at)))) c.ran = c.tried = false;
     }
   }
   const need = needed();
@@ -593,10 +702,13 @@ async function run(cell) {
       return false;
     }
   }
-  return runOne(cell);
+  const ran = await runOne(cell);
+  if (ran === null) state.textContent = "Stopped before this cell ran.";
+  return !!ran;
 }
 
 let currentCell = null;
+let epoch = 0;             // episodes started so far: a "start again" cell that ran before the last one is used up
 // the most specific part of the page (step or subsection) that holds a cell: replays are named after it
 function partOf(cell) {
   let best = null;
@@ -604,23 +716,34 @@ function partOf(cell) {
   return best?.li.textContent;
 }
 
+// true if the cell ran, false if it failed or was stopped, null if Stop came before it started (it is left as it was)
 async function runOne(cell) {
   currentCell = cell;
   const out = cell.el.querySelector(".out");
   const state = cell.el.querySelector(".state");
+  const was = { text: out.textContent, hidden: out.hidden, error: out.classList.contains("error"), state: state.textContent };
   out.hidden = true;
   out.textContent = "";
   out.classList.remove("error");
   state.textContent = worker ? "running…" : "loading Python (first run only)…";
   cell.el.classList.add("running");
-  cell.tried = true;
   const before = cell.edits;
   const code = cell.view.state.doc.toString();
-  const error = await runPython(code, out);
+  const started = epoch;
+  if (cell.episode) epoch++;
+  const error = await runPython(code, out, { restore: cell.restore });
   cell.el.classList.remove("running");
+  if (error === NOT_STARTED) {
+    Object.assign(out, { textContent: was.text, hidden: was.hidden });
+    out.classList.toggle("error", was.error);
+    state.textContent = was.state;
+    return null;
+  }
+  cell.tried = true;
+  cell.epoch = started;
   const edited = cell.edits !== before;  // an edit made this cell stale while it ran: what ran may be out of date
   cell.ran = !error && !edited;
-  if (!error && !edited) cell.done = true;
+  cell.done = !error && !edited;         // a failed or stopped cell is no longer marked as run in the side navigation
   state.textContent = error ? "" : edited ? "Ran, but its section was edited meanwhile: runs again next time." : ranText(code);
   refreshToc();
   if (error) {
