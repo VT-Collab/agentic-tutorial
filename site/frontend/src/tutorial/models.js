@@ -139,7 +139,21 @@ async function loadWebLLM(name, spec, g, onProgress, opts, { signal } = {}) {
     };
   } catch (err) {
     worker.terminate();
+    if (/'add' on 'Cache'/.test(String(err?.message || err))) throw await cacheAddError(id);
     throw err;
+  }
+}
+
+// WebLLM stores each file with cache.add(url), which rejects on any HTTP error with "Request failed" and no status.
+// Asking for the model's first file again tells the cases apart, so the error reads (and is retried) as for LittleLamb.
+async function cacheAddError(id) {
+  const url = `${HF}/mlc-ai/${id}/resolve/main/mlc-chat-config.json`;
+  try {
+    const r = await fetch(url, { cache: "no-store" });
+    r.body?.cancel();
+    return new Error(r.ok ? "the connection dropped mid-file (partial)" : `HTTP ${r.status} for ${url}`);
+  } catch (err) {
+    return err;        // "Failed to fetch": can't reach huggingface.co
   }
 }
 
@@ -183,7 +197,11 @@ function loadTransformers(name, spec, g, onProgress, opts, { relax, signal } = {
         note = " Your browser did not keep the model (private window or low space), so it will download again next time.";
       } else if (m.type === "progress") {
         const p = m.p;
-        if (/\.onnx$/.test(p.file || "") && (cached || p.status === "done")) relax?.();     // the weights are in: the build is next
+        const weights = /\.onnx$/.test(p.file || "");
+        if (weights && (cached || p.status === "done")) relax?.();     // the weights are in: the build is next
+        // Read from the cache, the tokenizer files come first and would reach 100% on their own before the 1.5 GB
+        // file starts at 1%: count the weights alone, so the bar never goes back.
+        if (cached && !weights) return;
         if (p.status === "progress" && p.total) files[p.file] = [p.loaded, p.total];
         const [got, all] = Object.values(files).reduce(([a, b], [x, y]) => [a + x, b + y], [0, 0]);
         if (p.status === "progress" && all) {
@@ -213,7 +231,7 @@ function loadTransformers(name, spec, g, onProgress, opts, { relax, signal } = {
         const p = pending.get(m.id);
         pending.delete(m.id);
         if (m.type === "reply") p?.res(m.text);
-        else p?.rej(new Error(m.error));
+        else p?.rej(Object.assign(new Error(m.error), { tokens: m.tokens }));
       } else if (m.type === "error") {
         worker.terminate();
         reject(new Error(m.error));
@@ -239,6 +257,19 @@ export async function stored(name) {
     }
   } catch {}
   return false;
+}
+
+// Removes the model's files from this browser's cache: the same entries stored() looks for, and the files beside
+// them. Both LittleLamb options use one copy.
+export async function remove(name) {
+  const spec = MODELS[name];
+  const ours = spec?.engine === "transformers" ? [["transformers-cache", `${HF}/${spec.repo}/resolve/`]]
+    : spec?.engine === "webllm" ? spec.ids.flatMap((id) => ["webllm/model", "webllm/config"].map((c) => [c, `${HF}/mlc-ai/${id}/`]))
+    : [];
+  for (const [cache, prefix] of ours) {
+    const store = await caches.open(cache);
+    for (const r of await store.keys()) if (r.url.startsWith(prefix)) await store.delete(r);
+  }
 }
 
 // --- the visitor's own copy -----------------------------------------------------------------------
@@ -287,28 +318,48 @@ export async function importFolder(fileList, onProgress) {
     throw new Error("This folder holds neither LittleLamb (onnx/model.onnx) nor Qwen3-4B (mlc-chat-config.json).");
   }
 
+  // LittleLamb's weights go in as 64 MB pieces, the form its download uses (tjs_worker.js): a browser that refuses
+  // one 1.5 GB entry (a private window) may keep the pieces. Whatever was written is removed again if the copy fails,
+  // so a half copy is never taken for a stored model.
   const total = plan.reduce((a, { file }) => a + file.size, 0);
+  const written = [];
   let copied = 0;
-  for (const { cache, key, file } of plan) {
-    const store = await caches.open(cache);
-    const counted = file.stream().pipeThrough(new TransformStream({
-      transform(chunk, out) {
-        copied += chunk.length;
-        onProgress?.({ progress: copied / total, text: `Copying ${names[0]} into this browser: ${Math.round(copied / 1e6)} MB, ${Math.round((100 * copied) / total)}%` });
-        out.enqueue(chunk);
-      },
-    }));
-    try {
-      await store.put(key, new Response(counted, { headers: { "content-length": String(file.size), "content-type": "application/octet-stream" } }));
-    } catch (err) {
-      throw new Error(`The browser couldn't keep ${file.name} (${err.message}). It needs ${(total / 1e9).toFixed(1)} GB free on disk.`);
+  const put = async (store, key, body, size, headers = {}) => {
+    written.push([store, key]);
+    await store.put(key, new Response(body, { headers: { "content-length": String(size), "content-type": "application/octet-stream", ...headers } }));
+    copied += size;
+    onProgress?.({ progress: copied / total, text: `Copying ${names[0]} into this browser: ${Math.round(copied / 1e6)} MB, ${Math.round((100 * copied) / total)}%` });
+  };
+  let current = "";
+  try {
+    for (const { cache, key, file } of plan) {
+      current = file.name;
+      const store = await caches.open(cache);
+      if (cache !== "transformers-cache" || !key.endsWith(MODELS["LittleLamb-0.3B"].weights.path)) {
+        await put(store, key, file, file.size);
+        continue;
+      }
+      for (const r of await store.keys()) if (r.url === key || r.url.startsWith(`${key}?part`)) await store.delete(r);   // an earlier copy
+      const n = Math.ceil(file.size / PIECE);
+      for (let i = 0; i < n; i++) {
+        const blob = file.slice(i * PIECE, Math.min((i + 1) * PIECE, file.size));
+        await put(store, `${key}?part=${i}`, blob, blob.size, { "x-total": String(file.size) });
+      }
+      written.push([store, `${key}?parts`]);
+      await store.put(`${key}?parts`, new Response(String(n), { headers: { "x-total": String(file.size) } }));
     }
-    if (cache === "transformers-cache") {             // pieces of an earlier, unfinished download
-      for (const r of await store.keys()) if (r.url.startsWith(`${key}?part`)) await store.delete(r);
-    }
+  } catch (err) {
+    for (const [store, key] of written) await store.delete(key).catch(() => {});
+    // "Quota exceeded" is the browser's limit for this site, not a full disk: a private window keeps far less than
+    // the disk holds (and less than navigator.storage.estimate() reports).
+    const why = err?.name === "QuotaExceededError" || /quota/i.test(String(err?.message))
+      ? "it allows this site less space than the model needs" : String(err?.message || err).replace(/\.$/, "");
+    throw new Error(`The browser refused to keep ${current} (${why}), so nothing was copied. A private window keeps `
+      + `little; in a normal window the copy needs ${(total / 1e9).toFixed(1)} GB of space for this site.`);
   }
   return names;
 }
+const PIECE = 64 << 20;        // as tjs_worker.js's CHUNK
 
 // --- off this page ------------------------------------------------------------------------------
 const OPENROUTER = "https://openrouter.ai/api/v1";
@@ -467,16 +518,35 @@ async function gpuBack() {
   return false;
 }
 
-export async function chat(req, onProgress) {
+// A prompt that runs out of memory on a model just loaded is too long for it in this browser: reloading the model,
+// or the page, cannot help. The shortest such prompt (in characters) is kept per model, and a prompt as long or longer
+// is refused at once, without building the model again for it.
+const tooLong = {};          // name -> { size, tokens }
+let promptAdvice = "Shorten the prompt, or pick a model that runs on a GPU.";
+export const setPromptAdvice = (text) => { promptAdvice = text; };
+const overflow = (err) => /SafeIntOnOverflow|Integer overflow/i.test(String(err?.message || err));
+function promptTooLong(name, size, tokens) {
+  if (!(tooLong[name]?.size <= size)) tooLong[name] = { size, tokens };
+  return new Error(`This prompt${tokens ? ` (${tokens} tokens)` : ""} is too long for ${name} in this browser: it runs out `
+    + `of memory even on a freshly loaded model, so reloading does not help. ${promptAdvice}`);
+}
+
+// opts.signal: ends the wait for a model that is still loading (the load goes on), with the signal's reason
+export async function chat(req, onProgress, { signal } = {}) {
   if (!remote(req.model)) {
-    for (let memory = 0; ;) {
-      const engine = await stoppable(load(req.model, onProgress, { context: req.context }));
+    const size = JSON.stringify(req.messages || []).length;
+    if (tooLong[req.model]?.size <= size) throw promptTooLong(req.model, size, tooLong[req.model].tokens);
+    for (;;) {
+      const engine = await stoppable(load(req.model, onProgress, { context: req.context }), signal);
       try {
-        return await stoppable(engine.chat(req));
+        const text = await stoppable(engine.chat(req));
+        engine.used = true;
+        return text;
       } catch (err) {
-        if (memoryLost(err)) {         // the CPU build: load it again from the cache and try the call once more
-          if (memory++ > 0) throw new Error(`${req.model} ran out of memory again. Reload the page, or pick another model.`);
+        if (overflow(err)) throw promptTooLong(req.model, size, err.tokens);
+        if (memoryLost(err)) {         // the CPU build: memory that grew over earlier calls; load it again and retry
           drop(req.model);
+          if (!engine.used) throw promptTooLong(req.model, size, err.tokens);
           onProgress?.({ progress: 0, text: `${req.model} ran out of memory. Reloading it…` });
           continue;
         }
@@ -496,12 +566,17 @@ export async function chat(req, onProgress) {
 // Stop ends the wait for a model that is still loading, or still answering, at once: chat() rejects with
 // "stopped". The load itself goes on in the background (a download is not thrown away).
 const waiting = new Set();
-function stoppable(promise) {
-  let cancel;
-  const stopped = new Promise((_, reject) => { cancel = () => reject(new Error("stopped")); });
+function stoppable(promise, signal) {
+  let cancel, quit;
+  const stopped = new Promise((_, reject) => {
+    cancel = () => reject(new Error("stopped"));
+    quit = () => reject(signal.reason);
+  });
   waiting.add(cancel);
+  if (signal?.aborted) quit();
+  signal?.addEventListener("abort", quit);
   promise.catch(() => {});
-  return Promise.race([promise, stopped]).finally(() => waiting.delete(cancel));
+  return Promise.race([promise, stopped]).finally(() => { waiting.delete(cancel); signal?.removeEventListener("abort", quit); });
 }
 export const stop = () => {
   waiting.forEach((cancel) => cancel());
