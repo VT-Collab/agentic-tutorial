@@ -34,6 +34,18 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## Link preview and SEO (2026-12-02)
+- [x] img/preview.png (1200x630, showcase image + title); Open Graph / Twitter tags on all three pages (absolute URLs)
+- [x] Titles (<= 60 chars) and descriptions (<= 160) per page with the search terms (agentic policies, LLM/VLM robot
+      control, tool calling, MuJoCo); canonical; robots max-image-preview:large; author
+- [x] JSON-LD: home = WebSite + LearningResource (authors, labs, NSF, teaches) + SoftwareSourceCode; tutorial =
+      LearningResource/TechArticle + breadcrumb; showcase = WebApplication + breadcrumb
+- [x] Home: h1 "Agentic Policies: A Tutorial", eyebrow = the preview's line, "What is an agentic policy?" paragraph,
+      image sizes; no service worker on home (no reload on a first visit); sitemap.xml with lastmod
+- [ ] Push, then check the Slack unfurl (Slack caches old unfurls for a while)
+- [ ] Ben/Dylan: Google Search Console for collab.me.vt.edu (submit agentic-tutorial/sitemap.xml); GitHub repo
+      description, website link and topics; link the site from the arXiv abstract and the lab pages
+
 ## Slack round 2 (2026-12-02)
 - [x] Loading from the cache was announced as "Downloading" (Dylan, Brave): now "Loading ... from this browser: N%";
       the model card says "It's stored in this browser" when it is

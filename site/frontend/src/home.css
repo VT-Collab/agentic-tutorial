@@ -68,3 +68,7 @@ footer .wrap + .wrap { margin-top: 18px; }
 footer p a { color: var(--accent); }
 
 @media (max-width: 900px) { .cards { grid-template-columns: 1fr; } h1 { font-size: 46px; } .hero { padding-top: 48px; } }
+.about { margin: 48px 0 0; max-width: 760px; }
+.about h2 { font-size: 22px; margin: 0 0 8px; }
+.about code { font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; background: var(--panel); padding: 1px 4px; border-radius: 3px; }
+.about p { font-size: 17px; line-height: 1.6; }
