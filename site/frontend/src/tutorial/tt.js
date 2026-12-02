@@ -77,7 +77,7 @@ function addEpisode(name, frames) {
   }
   b.disabled = busy;
   b.textContent = `▶ ${name}`;
-  b.title = `Replay "${name}" (${frames.filter((f) => f.action).length} steps)`;
+  b.title = `Replay "${name}" (${frames.filter((f) => f.action).length} steps, run with ${named(cellModel)})`;
   b.onclick = () => {
     const ep = episodes.get(name);
     live.length = 0;
@@ -179,7 +179,9 @@ async function handle(m) {
       try {
         req = JSON.parse(m.body);
         setPy(models.loaded(req.model) ? `${req.model} is thinking…` : `loading ${req.model}…`);
-        text = await models.chat(req, (r) => progress(r, req.model));
+        if (MODELS[req.model] && !models.loaded(req.model) && !models.busy(req.model)) starting(req.model);
+        waitingFor = { model: req.model, ac: new AbortController() };       // the menu can end a wait for a load
+        text = await models.chat(req, (r) => progress(r, req.model), { signal: waitingFor.ac.signal });
         modelLoaded(req.model);
       } catch (err) {
         error = String(err.message || err);
@@ -187,6 +189,9 @@ async function handle(m) {
         if (req && models.busy(req.model)) models.load(req.model).then(() => modelLoaded(req.model),     // Stop while loading: the load goes on
           (e) => loadFailed(req.model, e));
         else if (req && MODELS[req.model] && !models.loaded(req.model)) loadFailed(req.model, err);      // the load failed
+        else if (req && models.loaded(req.model)) modelLoaded(req.model);     // loaded: no progress text may stay
+      } finally {
+        waitingFor = null;
       }
       setPy("running…");
       reply(text, error);
@@ -228,10 +233,12 @@ function runPython(code, out, { quiet = false } = {}) {
     setPy("running…");
     $("stop").hidden = false;
     const id = ++nextId;
+    cellStarts();
     const error = await new Promise((resolve) => {
       pending.set(id, resolve);
       worker.postMessage({ type: "run", id, code });
     });
+    cellEnds();
     $("stop").hidden = true;
     setPy("Python ready");
     return error;
@@ -518,13 +525,15 @@ $("run-all").onclick = async () => {
   }
   runBatch(cells.filter((c) => !c.el.closest("#diy")), $("run-all"));
 };
-async function runAllConfirmed() {
+// midRun: the reader picked the model while Run all runs; the rest of it would use that model
+async function runAllConfirmed(midRun = false) {
   const spec = MODELS[$("model").value];
   const name = $("model").value;
   const have = spec?.device === "wasm" && (models.loaded(name) || (await models.stored(name)));
-  return !(spec?.device === "wasm" && !confirm(`Run all asks ${name} for about ${RUN_ALL_DECISIONS} model calls. At ${spec.secondsPerDecision} seconds `
+  return !(spec?.device === "wasm" && !confirm(`${midRun ? "The rest of Run all" : "Run all"} asks ${name} for `
+    + `${midRun ? "up to" : "about"} ${RUN_ALL_DECISIONS} model calls. At ${spec.secondsPerDecision} seconds `
     + `or more per call on a CPU, that takes ${Math.round((RUN_ALL_DECISIONS * spec.secondsPerDecision) / 60)} minutes or longer`
-    + `${have ? "" : `, after a ${spec.size} download the first time`}. Run all?`));
+    + `${have ? "" : `, after a ${spec.size} download the first time`}. ${midRun ? `Go on with ${name}? (Cancel keeps ${named(menuModel)}.)` : "Run all?"}`));
 }
 
 function setCode(cell, code, { persist = true } = {}) {
@@ -636,20 +645,37 @@ async function runOne(cell) {
 // keeps loading (a download is not thrown away); the card says so after its own text, so that "No download" is
 // never shown alone while 1.5 GB arrive.
 let cardText = "";
-const background = {};       // name -> its latest progress text, while it loads and is not the model in the menu
+const background = {};       // name -> its latest progress ({ progress, text }), while it loads and is not the model in the menu
+const named = (name) => (name === STAND_IN ? "the stand-in" : name);
+
+// The Python worker reads the menu's choice between cells only (it is blocked while a cell runs), so a running cell
+// keeps the model it started with. The card says so while the menu names another one.
+let workerModel = null;      // what the worker uses for its next cell
+let cellModel = null;        // what the cell that runs now uses
+let menuModel = null;        // the menu's choice as last taken (Run all's question can turn a choice down)
+let waitingFor = null;       // { model, ac }: the model call in progress; ac ends its wait for a load
+function cellStarts() { cellModel = workerModel; }
+function cellEnds() { cellModel = null; card(); }
+
 function card(text = cardText) {
   cardText = text;
-  const others = Object.keys(MODELS).filter((n) => n !== $("model").value && models.busy(n));
-  $("model-state").textContent = text + others.map((n) => ` In the background: ${background[n] || `Loading ${n}…`}`).join("");
+  const menu = $("model").value;
+  const others = Object.keys(MODELS).filter((n) => n !== menu && models.busy(n));
+  const still = cellModel && cellModel !== menu
+    ? ` This cell is still running with ${named(cellModel)}; ${named(menu)} is used from the next cell.` : "";
+  $("model-state").textContent = text + still
+    + others.map((n) => ` In the background: ${background[n]?.text || `Loading ${n}…`}`).join("");
 }
 
 function showProgress(r) {
   $("model-bar").hidden = false;
   $("model-fill").style.width = `${Math.round((r.progress || 0) * 100)}%`;
+  $("load").hidden = true;          // also for a load that a cell started: Load would only join it
+  $("remove").hidden = true;
   card(r.text);
 }
 function progress(r, name) {
-  background[name] = r.text;
+  background[name] = r;
   if (name !== $("model").value) {               // a model still loading after the reader picked another
     // the other LittleLamb option releases the menu's model when its own build starts: stop saying "is loaded"
     if (/ is loaded on /.test(cardText) && !models.loaded($("model").value)) return showModel();
@@ -657,6 +683,8 @@ function progress(r, name) {
   }
   showProgress(r);
 }
+// shown at once: the first progress event comes only with the first bytes (or after loading the library)
+const starting = (name) => progress({ progress: 0, text: `Starting ${name}…` }, name);
 
 const where = (name) => (MODELS[name].device === "wasm" ? "CPU" : "GPU");
 
@@ -666,20 +694,32 @@ function modelLoaded(name) {
   card(`${name} is loaded on your ${where(name)}.${models.note(name)}`);
   $("model-bar").hidden = true;
   $("load").hidden = true;
+  $("remove").hidden = true;
 }
 
-// A failed load reports on its own model's card only, and offers the Load button again
-function loadFailed(name, err) {
+// A failed load reports on its own model's card only, and offers the Load button again, and Remove for a stored copy
+// (a copied folder that cannot load would otherwise fail the same way for good).
+async function loadFailed(name, err) {
   delete background[name];
   if (name !== $("model").value) return card();
-  card(String(err.message || err));
+  const text = String(err.message || err);
+  card(text);
   $("model-bar").hidden = true;
   $("load").hidden = false;
   $("load").disabled = false;
+  if (!(await removable(name))) return;
+  $("remove").hidden = false;
+  if (/^Could not load/.test(text) && !/huggingface|reach|connection|stalled/.test(text)) {   // not a download that failed
+    card(`${text} The copy stored in this browser may be damaged: remove it, then load the model again.`);
+  }
 }
+// stored, not loaded, and no load running (the LittleLamb options share their files)
+const removable = async (name) => (await models.stored(name)) && $("model").value === name && !models.loaded(name)
+  && !Object.keys(MODELS).some((n) => models.busy(n));
 
 // The menu picks the model that the paper's code talks to; its MODEL line stays as printed
 function setModel(name) {
+  workerModel = name;
   worker?.postMessage({ type: "model", model: name });
 }
 
@@ -688,6 +728,7 @@ async function showModel({ first = false } = {}) {
   const name = $("model").value;
   setModel(name);
   $("model-bar").hidden = true;
+  $("remove").hidden = true;
   if (name === STAND_IN) {
     $("load").hidden = true;
     card("The stand-in is a few if-statements that answer the way a model might. No download.");
@@ -696,7 +737,8 @@ async function showModel({ first = false } = {}) {
   } else if (models.busy(name)) {
     $("load").hidden = true;
     $("model-bar").hidden = false;
-    card(background[name] || `Loading ${name}…`);      // where it is; its next progress event updates it
+    $("model-fill").style.width = `${Math.round((background[name]?.progress || 0) * 100)}%`;
+    card(background[name]?.text || `Loading ${name}…`);      // where it is; its next progress event updates it
   } else {
     $("load").hidden = false;
     $("load").disabled = false;
@@ -705,14 +747,27 @@ async function showModel({ first = false } = {}) {
     const noGpu = `No WebGPU in this browser, so the model runs on your CPU: ${name}, `;
     const standIn = "Or pick the stand-in, a few if-statements that need no download.";
     card(first ? `${noGpu}${MODELS[name].size} the first time. ${standIn}` : runs + `It downloads once (${MODELS[name].size}), then stays cached.`);
-    const have = await models.stored(name);
-    if (have && $("model").value === name && !models.busy(name) && !models.loaded(name)) {     // still this card
+    if (await removable(name)) {     // still this card
       card(first ? `${noGpu}stored in this browser. ${standIn}` : runs + "It's stored in this browser.");
+      $("remove").hidden = false;
     }
   }
 }
-$("model").onchange = () => {
-  try { localStorage.setItem("tt-model", $("model").value); } catch {}       // remembered in this browser
+$("model").onchange = async () => {
+  const name = $("model").value;
+  // Run all asked its question about the model it started with: picking the CPU model during it asks again
+  if (busy && /^Running/.test($("run-all").textContent) && !(await runAllConfirmed(true))) {
+    $("model").value = menuModel;
+    return;
+  }
+  menuModel = name;
+  try { localStorage.setItem("tt-model", name); } catch {}       // remembered in this browser
+  // A cell that waits for another model to load stops waiting: it ends, and says to run it again. (A cell whose model
+  // is loaded finishes with it; the card says so.)
+  if (waitingFor && waitingFor.model !== name && !models.loaded(waitingFor.model)) {
+    waitingFor.ac.abort(new Error(`You picked ${named(name)} while this cell waited for ${waitingFor.model} to load. `
+      + `Run it again to use ${named(name)}. ${waitingFor.model} goes on loading in the background.`));
+  }
   showModel();
 };
 
@@ -721,6 +776,8 @@ models.setGpuAdvice("Pick LittleLamb on your CPU in the model menu instead: slow
 async function setupModelCard() {
   if (COLAB_URL) { $("colab").href = COLAB_URL; $("colab").hidden = false; }
   const g = await models.gpuInfo();
+  models.setPromptAdvice(`Send the model less of the context (the Context section is about that)${g
+    ? ", or pick LittleLamb-0.3B, which runs on the GPU." : ", or open the page in a browser with WebGPU and pick the GPU model."}`);
   for (const name of Object.keys(MODELS)) {
     if (g || where(name) === "CPU") $("model").add(new Option(`${name} (${MODELS[name].size}, on your ${where(name)})`, name));
   }
@@ -728,16 +785,34 @@ async function setupModelCard() {
   $("model").value = g ? "LittleLamb-0.3B" : "LittleLamb-0.3B-CPU";       // the paper's model
   const saved = load("tt-model");
   if ([...$("model").options].some((o) => o.value === saved)) $("model").value = saved;
+  menuModel = $("model").value;
   if (!g) $("model-card").classList.add("off");
   $("load").onclick = async () => {
     const name = $("model").value;
     $("load").disabled = true;
+    starting(name);
     try {
       await models.load(name, (r) => progress(r, name));
       modelLoaded(name);
     } catch (err) {
       loadFailed(name, err);
     }
+  };
+  const remove = Object.assign(document.createElement("button"), { id: "remove", hidden: true,
+    textContent: "Remove from this browser", title: "Delete the stored model files; loading the model downloads them again" });
+  $("load").after(remove);
+  remove.onclick = async () => {
+    const name = $("model").value;
+    const shared = MODELS[name].engine === "transformers" ? " Both LittleLamb options use this copy." : "";
+    if (!confirm(`Remove ${name} (${MODELS[name].size}) from this browser?${shared} Loading it again downloads it again.`)) return;
+    remove.disabled = true;
+    try {
+      await models.remove(name);
+      await showModel();
+    } catch (err) {
+      card(`Could not remove ${name}: ${err.message || err}`);
+    }
+    remove.disabled = false;
   };
   setupFolder(g);
   await showModel({ first: !g });
@@ -752,18 +827,22 @@ function setupFolder(g) {
   $("folder").onclick = () => $("folder-input").click();
   $("folder-input").onchange = async () => {
     const files = $("folder-input").files;
-    if (!files.length) return;
+    // a cancelled picker fires no change event: no files here means an empty folder
+    if (!files.length) return card("This folder is empty. Choose the folder that holds the model's files "
+      + "(onnx/model.onnx for LittleLamb, mlc-chat-config.json for Qwen3-4B).");
     $("folder").disabled = true;
     try {
       const names = await models.importFolder(files, showProgress);
       const name = names.find((n) => [...$("model").options].some((o) => o.value === n));
       if (name) {
         $("model").value = name;
+        menuModel = name;
         await showModel();
       }
       card(name ? `${name} is stored in this browser. Load it to start.`
         : `${names[0]} is stored in this browser, but it needs WebGPU, which this browser doesn't have.`);
     } catch (err) {
+      await showModel();        // Load and Remove as they are now (a failed copy leaves nothing behind)
       card(String(err.message || err));
     }
     $("model-bar").hidden = true;
