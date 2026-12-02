@@ -7,8 +7,9 @@ import { MODELS, WEBLLM } from "./models_config.js";
 const HF = "https://huggingface.co";
 const RETRIES = 4;
 const STALL_MS = 90_000;    // no progress for this long: restart the download
+const BUILD_MS = 300_000;   // the same once the weights are stored: building the model from them shows no progress
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const engines = {};         // name -> { chat(req), stop() }
+const engines = {};         // name -> { chat(req), stop(), dispose?(), note? }
 const loading = {};         // name -> Promise
 let gpu;
 
@@ -23,6 +24,8 @@ export async function gpuInfo() {
 }
 
 export const loaded = (name) => !!engines[name];
+export const busy = (name) => !!loading[name] && !engines[name];      // loading, not yet usable
+export const note = (name) => engines[name]?.note || "";              // what the reader should know about a loaded model
 
 // Dropped connections are common on a large download, and neither library retries. Finished files stay in
 // the browser cache, so each retry resumes where the last one stopped.
@@ -35,14 +38,27 @@ export function load(name, onProgress, opts = {}) {
     const g = await gpuInfo();
     if (!g && spec.device !== "wasm") throw new Error("This browser has no WebGPU. Pick LittleLamb on the CPU, or the stand-in.");
     const once = spec.engine === "webllm" ? loadWebLLM : loadTransformers;
+    // One copy of LittleLamb at a time: the GPU and CPU options are the same 1.5 GB file. If the other option is
+    // still loading, wait for it (its download then serves both), and release it before this one is built.
+    if (spec.engine === "transformers") {
+      for (const n of Object.keys(loading)) {
+        if (n === name || engines[n] || MODELS[n]?.engine !== "transformers") continue;
+        onProgress?.({ progress: 0, text: `Waiting for ${n}: it is the same download…` });
+        await loading[n].catch(() => {});
+      }
+      for (const n in engines) if (MODELS[n]?.engine === "transformers") drop(n);
+    }
     for (let attempt = 1; ; attempt++) {
       try {
-        engines[name] = await withWatchdog((arm) => once(name, spec, g, (p) => { arm(); onProgress?.(p); }, opts));
+        engines[name] = await withWatchdog((arm, relax, signal) =>
+          once(name, spec, g, (p) => { arm(); onProgress?.(p); }, opts, { relax, signal }));
         return engines[name];
       } catch (err) {
         if (/compatible GPU/i.test(String(err?.message || err)) || gpuLost(err)) throw gpuFail(`${name} couldn't start on the GPU.`);
-        if (attempt > RETRIES || !retryable(err)) throw new Error(describe(err));
-        onProgress?.({ progress: 0, text: `The download was interrupted (${describe(err)}). Retrying, attempt ${attempt + 1} of ${RETRIES + 1}…` });
+        if (attempt > RETRIES || !retryable(err)) {
+          throw new Error(`Could not load ${name}: ${describe(err)}${http(err) === 429 ? "; wait a few minutes, then load it again" : ""}.`);
+        }
+        onProgress?.({ progress: 0, text: `${name} did not finish loading (${describe(err)}). Trying again, attempt ${attempt + 1} of ${RETRIES + 1}…` });
         await sleep(2000 * attempt);
       }
     }
@@ -51,25 +67,32 @@ export function load(name, onProgress, opts = {}) {
   return loading[name];
 }
 
+// Restarts a load that makes no progress for STALL_MS. The stalled attempt is ended first (signal): left running, it
+// would download and build a second copy next to the retry. relax() once the weights are stored: building the model
+// from them is silent and slow on a weak CPU, so from then on the limit is BUILD_MS.
 async function withWatchdog(start) {
-  let timer, fail;
+  let timer, fail, limit = STALL_MS;
+  const ac = new AbortController();
   const stalled = new Promise((_, reject) => { fail = reject; });
-  const arm = () => { clearTimeout(timer); timer = setTimeout(() => fail(new Error("the download stalled")), STALL_MS); };
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => { ac.abort(); fail(new Error("the download stalled")); }, limit); };
+  const relax = () => { limit = BUILD_MS; arm(); };
   arm();
   try {
-    return await Promise.race([start(arm), stalled]);
+    return await Promise.race([start(arm, relax, ac.signal), stalled]);
   } finally {
     clearTimeout(timer);
   }
 }
 
 // --- WebLLM ----------------------------------------------------------------------------------
-async function loadWebLLM(name, spec, g, onProgress, opts) {
+async function loadWebLLM(name, spec, g, onProgress, opts, { signal } = {}) {
   const { CreateWebWorkerMLCEngine, hasModelInCache } = await import(/* @vite-ignore */ WEBLLM);
   // the f16 weights need shader-f16; any GPU runs the f32 ones, so use those if they're the ones in the cache
   let id = spec.ids[g.f16 ? 0 : 1];
   if (g.f16 && !(await hasModelInCache(id).catch(() => false)) && (await hasModelInCache(spec.ids[1]).catch(() => false))) id = spec.ids[1];
+  signal?.throwIfAborted();      // the watchdog gave up on this attempt during the awaits above: start no worker
   const worker = new Worker(new URL("./llm_worker.js", import.meta.url), { type: "module" });
+  signal?.addEventListener("abort", () => worker.terminate());
   try {
     const engine = await CreateWebWorkerMLCEngine(worker, id, {
       initProgressCallback: (r) => onProgress({ progress: r.progress || 0, text: webllmText(name, r) }),
@@ -130,20 +153,37 @@ function webllmText(name, r) {
 }
 
 // --- Transformers.js ---------------------------------------------------------------------------
-function loadTransformers(name, spec, g, onProgress) {
+function loadTransformers(name, spec, g, onProgress, opts, { relax, signal } = {}) {
   const worker = new Worker(new URL("./tjs_worker.js", import.meta.url), { type: "module" });
+  signal?.addEventListener("abort", () => worker.terminate());
   let files = {};            // file -> [loaded, total] bytes
   let cached = false;        // the weights are in the cache: progress is a read from disk
+  let note = "";
   let nextId = 0;
   const pending = new Map();
+  // One generation at a time, as for WebLLM: after Stop the cell ends at once, but the worker is still in the stopped
+  // generation until its next token; a new one started beside it would share its random numbers and its session.
+  let queue = Promise.resolve();
+  const one = (job) => { const run = queue.then(job); queue = run.catch(() => {}); return run; };
   return new Promise((resolve, reject) => {
-    worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || "the model worker crashed")); };
+    worker.onerror = (e) => {
+      const err = new Error(e.message || "the model worker crashed");
+      worker.terminate();
+      reject(err);
+      for (const p of pending.values()) p.rej(err);      // a call that was waiting for its reply
+      pending.clear();
+    };
     worker.onmessage = ({ data: m }) => {
       if (m.type === "cached") {
         cached = true;
         files = {};
+      } else if (m.type === "retrying") {      // a piece of the weights failed; the worker tries that piece again
+        onProgress({ progress: 0, text: `Downloading ${name}: ${describe(m.error)}. Trying again…` });
+      } else if (m.type === "unkept") {
+        note = " Your browser did not keep the model (private window or low space), so it will download again next time.";
       } else if (m.type === "progress") {
         const p = m.p;
+        if (/\.onnx$/.test(p.file || "") && (cached || p.status === "done")) relax?.();     // the weights are in: the build is next
         if (p.status === "progress" && p.total) files[p.file] = [p.loaded, p.total];
         const [got, all] = Object.values(files).reduce(([a, b], [x, y]) => [a + x, b + y], [0, 0]);
         if (p.status === "progress" && all) {
@@ -155,12 +195,18 @@ function loadTransformers(name, spec, g, onProgress) {
         }
       } else if (m.type === "loaded") {
         resolve({
-          chat: (req) => new Promise((res, rej) => {
+          note,
+          dispose: () => {                       // released for the other LittleLamb option, or to be loaded again
+            worker.terminate();
+            for (const p of pending.values()) p.rej(new Error(`${name} was released while it answered. Run the cell again.`));
+            pending.clear();
+          },
+          chat: (req) => one(() => new Promise((res, rej) => {
             const id = ++nextId;
             pending.set(id, { res, rej });
             worker.postMessage({ type: "generate", id, messages: req.messages, max_tokens: req.max_tokens, temperature: req.temperature,
               top_p: req.top_p, top_k: req.top_k, seed: req.seed, enable_thinking: req.enable_thinking });
-          }),
+          })),
           stop: () => worker.postMessage({ type: "interrupt" }),
         });
       } else if (m.type === "reply" || (m.type === "error" && m.id)) {
@@ -394,6 +440,11 @@ export async function stream(req, onChunk, { signal, onProgress } = {}) {
 // or "device lost". The weights are in the browser cache, so reload and try the request once more.
 const gpuLost = (err) => /buffer unmapped|device.{0,12}lost|lost.{0,12}device|mapAsync/i.test(String(err?.message || err));
 
+// The CPU build can run out of WebAssembly memory after a long prompt (the report on a long episode): "failed to
+// call OrtRun() ... std::bad_alloc". Every later call then fails too, so the model is loaded again here as well.
+// Only memory errors: another failed run would fail again after the reload.
+const memoryLost = (err) => /bad_alloc|out of memory|memory access out of bounds/i.test(String(err?.message || err));
+
 function drop(name) {
   engines[name]?.dispose?.();
   delete engines[name];
@@ -418,11 +469,17 @@ async function gpuBack() {
 
 export async function chat(req, onProgress) {
   if (!remote(req.model)) {
-    for (;;) {
-      const engine = await load(req.model, onProgress, { context: req.context });
+    for (let memory = 0; ;) {
+      const engine = await stoppable(load(req.model, onProgress, { context: req.context }));
       try {
-        return await engine.chat(req);
+        return await stoppable(engine.chat(req));
       } catch (err) {
+        if (memoryLost(err)) {         // the CPU build: load it again from the cache and try the call once more
+          if (memory++ > 0) throw new Error(`${req.model} ran out of memory again. Reload the page, or pick another model.`);
+          drop(req.model);
+          onProgress?.({ progress: 0, text: `${req.model} ran out of memory. Reloading it…` });
+          continue;
+        }
         if (!gpuLost(err)) throw err;
         drop(req.model);
         if (++drops >= MAX_DROPS) throw gpuFail(`The GPU has dropped ${req.model} ${drops} times.`);
@@ -436,14 +493,41 @@ export async function chat(req, onProgress) {
   return text;
 }
 
-export const stop = () => Object.values(engines).forEach((e) => e.stop());
+// Stop ends the wait for a model that is still loading, or still answering, at once: chat() rejects with
+// "stopped". The load itself goes on in the background (a download is not thrown away).
+const waiting = new Set();
+function stoppable(promise) {
+  let cancel;
+  const stopped = new Promise((_, reject) => { cancel = () => reject(new Error("stopped")); });
+  waiting.add(cancel);
+  promise.catch(() => {});
+  return Promise.race([promise, stopped]).finally(() => waiting.delete(cancel));
+}
+export const stop = () => {
+  waiting.forEach((cancel) => cancel());
+  Object.values(engines).forEach((e) => e.stop());
+};
 
+// Transfer errors: dropped connections, stalls, and HTTP errors that can pass (5xx, 408, 429). The worker words an
+// HTTP error "HTTP 503 for <url>". Transformers.js words the common ones in English ("Service unavailable error
+// occurred while trying to load file") and the others "Error (520) occurred while trying to load file".
+const WORDED = [[/Bad request error occurred/, 400], [/Unauthorized access to file/, 401], [/Forbidden access to file/, 403],
+  [/Could not locate file/, 404], [/Request timeout error occurred/, 408], [/Internal server error/, 500],
+  [/Bad gateway error occurred/, 502], [/Service unavailable error occurred/, 503], [/Gateway timeout error occurred/, 504]];
+const http = (err) => {
+  const s = String(err?.message || err);
+  const n = /^(?:Error: )?HTTP (\d+) for |\((\d{3})\) occurred while trying to load file/.exec(s);
+  return Number(n?.[1] || n?.[2]) || WORDED.find(([words]) => words.test(s))?.[1] || 0;
+};
 const retryable = (err) => /NS_ERROR_NET|NetworkError|Failed to fetch|network|stalled|partial|ERR_|aborted|terminated|load failed|input stream/i
-  .test(String(err?.message || err));
+  .test(String(err?.message || err)) || http(err) >= 500 || http(err) === 408;
 
 function describe(err) {
   const s = String(err?.message || err);
-  if (/PARTIAL_TRANSFER|partial/i.test(s)) return "the connection dropped mid-file";
-  if (/NS_ERROR_NET|NetworkError|Failed to fetch|ERR_|input stream/i.test(s)) return "a network error";
-  return s.replace(/^\[Exception\.\.\.\s*"?/, "").slice(0, 160);
+  if (/PARTIAL_TRANSFER|partial|input stream|^(TypeError: )?network error/i.test(s)) return "the connection dropped mid-file";
+  if (/NS_ERROR_NET|NetworkError|Failed to fetch|ERR_/i.test(s)) return "can't reach huggingface.co or cdn.jsdelivr.net";
+  if (http(err) === 429) return "huggingface.co is limiting downloads from your network";
+  if (http(err)) return `huggingface.co answered with error ${http(err)}`;
+  return s.replace(/^\[Exception\.\.\.\s*"?/, "").replace(/^Could not load [^:]+: /, "").replace(/: "https?:[^"]*"\.?$/, "")
+    .replace(/\.$/, "").slice(0, 160);
 }
