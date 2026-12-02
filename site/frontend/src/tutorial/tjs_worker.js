@@ -144,6 +144,7 @@ function topKTopP(T) {
 }
 
 self.onmessage = async ({ data: m }) => {
+  let tokens;            // the prompt's length, told with an error: the page tells a prompt too long for the CPU build
   try {
     if (m.type === "load") {
       T = T || (await import(/* @vite-ignore */ TRANSFORMERS));
@@ -180,6 +181,7 @@ self.onmessage = async ({ data: m }) => {
       const inputs = tok.apply_chat_template(m.messages, {
         add_generation_prompt: true, return_dict: true, enable_thinking: m.enable_thinking ?? false, ...(template && { chat_template: template }),
       });
+      tokens = inputs.input_ids.dims[1];
       stopper.reset();
       const out = await model.generate({
         ...inputs, max_new_tokens: m.max_tokens, do_sample: true, temperature: m.temperature, top_k: m.top_k,
@@ -193,6 +195,6 @@ self.onmessage = async ({ data: m }) => {
       stopper?.interrupt();
     }
   } catch (err) {
-    postMessage({ type: "error", id: m.id, error: String(err?.message || err) });
+    postMessage({ type: "error", id: m.id, error: String(err?.message || err), tokens });
   }
 };
