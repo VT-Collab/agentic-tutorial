@@ -470,10 +470,98 @@ $("notebook").addEventListener("scroll", () => {
     const top = $("notebook").getBoundingClientRect().top + 90;
     let current = toc[0];
     for (const t of toc) if (t.el.getBoundingClientRect().top <= top) current = t;
+    // the heading just jumped to, even when the next one starts within the 90 px
+    const target = toc.find((t) => t.el === jumpTarget);
+    if (target && Math.abs(target.el.getBoundingClientRect().top - top + 90) < 20) current = target;
     for (const t of toc) t.li.classList.toggle("current", t === current);
     current?.li.scrollIntoView({ block: "nearest" });
   });
 });
+
+// --- jumps, the reading position, other tabs, leaving --------------------------------------------
+// The column (#notebook; below 1000 px the page itself) is what scrolls, so the browser neither restores its
+// position on a reload or Back, nor moves it on Back/Forward between headings: the page does both. CodeMirror lays
+// out an editor that is off screen with an estimated height and measures it once it comes into view, so the page
+// above a target can change height during and after a jump. A jump therefore puts its target at the top of the
+// column again on every frame until the layout has been still for half a second, or the reader scrolls.
+const scroller = () => (getComputedStyle($("notebook")).overflowY === "auto" ? $("notebook") : document.scrollingElement);
+const topOf = (s) => (s === document.scrollingElement ? 0 : s.getBoundingClientRect().top);
+let jumpId = 0;              // the jump in progress; a new jump or the reader's own scrolling ends it
+let jumpTarget = null;
+// off: how far below el's top the column's top goes (default: el's scroll-margin above it)
+function jump(el, off = -(parseFloat(getComputedStyle(el).scrollMarginTop) || 0)) {
+  const id = ++jumpId;
+  const s = scroller();
+  const t0 = performance.now();
+  let still = 0;
+  jumpTarget = el;
+  (function settle() {
+    if (id !== jumpId) return;
+    const delta = el.getBoundingClientRect().top + off - topOf(s);
+    const before = s.scrollTop;
+    if (Math.abs(delta) > 1) s.scrollTo({ top: before + delta, behavior: "instant" });
+    still = Math.abs(s.scrollTop - before) > 1 ? 0 : still + 1;      // at the end of the page it can't move: still
+    if (still < 30 && performance.now() - t0 < 6000) requestAnimationFrame(settle);
+  })();
+}
+for (const type of ["wheel", "touchstart", "keydown", "mousedown"]) {
+  addEventListener(type, () => { jumpId++; jumpTarget = null; }, { capture: true, passive: true });
+}
+const hashTarget = () => {
+  try { return location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch { return null; }
+};
+// Side-navigation clicks go through history (so Back returns) without the browser's own smooth jump.
+$("toc-list").addEventListener("click", (e) => {
+  const a = e.target.closest("a");
+  if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const el = document.getElementById(a.hash.slice(1));
+  if (!el) return;
+  e.preventDefault();
+  if (location.hash !== a.hash) history.pushState(null, "", a.hash);
+  jump(el);
+});
+// Back/Forward between headings, and links to headings in the text
+for (const type of ["hashchange", "popstate"]) addEventListener(type, () => { const el = hashTarget(); if (el) jump(el); });
+
+// The reading position, per tab (sessionStorage): the nearest heading or cell at or above the column's top, and how
+// far below its top the reader is. It is restored on a reload and on Back from another page, unless the address
+// names a heading: that wins.
+const POS = "tt-pos";
+const anchors = [...toc.map((t) => t.el), ...document.querySelectorAll("#notebook .cell")];
+function savePos() {
+  const s = scroller(), top = topOf(s);
+  let best = null, bestTop = -Infinity;
+  for (const el of anchors) {
+    if (!el.getClientRects().length) continue;                 // inside a closed fold
+    const y = el.getBoundingClientRect().top;
+    if (y <= top + 1 && y > bestTop) { best = el; bestTop = y; }
+  }
+  const at = s.scrollTop < 1 || !best ? null
+    : JSON.stringify({ at: best.id || `cell:${[...document.querySelectorAll("#notebook .cell")].indexOf(best)}`, off: top - bestTop });
+  try { if (at) sessionStorage.setItem(POS, at); else sessionStorage.removeItem(POS); } catch {}
+}
+function restorePos() {
+  const el = hashTarget();
+  if (el) return jump(el);
+  let p = null;
+  try { p = JSON.parse(sessionStorage.getItem(POS)); } catch {}
+  const m = /^cell:(\d+)$/.exec(p?.at || "");
+  const at = p && (m ? document.querySelectorAll("#notebook .cell")[+m[1]] : document.getElementById(p.at));
+  if (at) jump(at, p.off);
+}
+try { history.scrollRestoration = "manual"; } catch {}
+let posTimer = 0;
+addEventListener("scroll", (e) => {
+  if (e.target !== $("notebook") && e.target !== document) return;
+  clearTimeout(posTimer);
+  posTimer = setTimeout(savePos, 150);
+}, { capture: true, passive: true });
+addEventListener("pagehide", savePos);
+restorePos();
+// the browser's own jump to the address's heading can come at the load event, after this one
+let interacted = false;
+for (const type of ["wheel", "touchstart", "keydown", "mousedown"]) addEventListener(type, () => { interacted = true; }, { capture: true, passive: true, once: true });
+addEventListener("load", () => { if (!interacted) restorePos(); }, { once: true });
 
 // --- run all / run section ------------------------------------------------------------------
 // Runs cells in order (each with what it needs), stopping at the first error or at Stop. Run all skips
