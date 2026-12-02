@@ -56,7 +56,8 @@ class Session:
         if kind == "stop":
             self._stop = True
         elif kind == "interrupt":
-            self._interrupt = True
+            if self.running():        # one that arrives after the episode ended must not pause the next
+                self._interrupt = True
         elif kind in ("say", "approve"):
             if self.running():
                 self.inbox.put(msg)
@@ -67,7 +68,9 @@ class Session:
         elif self.running():
             self.emit({"type": "log", "role": "system", "text": "Busy: stop the current episode first."})
         elif kind == "reset":
+            notes = self.human.notes if self.human else []     # what the visitor said while idle is still for the next task
             self.build(msg.get("embodiment", "panda"), msg.get("scene", "cubes"))
+            self.human.notes = notes
         elif kind == "start":
             self.task = asyncio.ensure_future(self.run_episode(msg))
 
@@ -90,6 +93,8 @@ class Session:
         return True
 
     def show_tools(self) -> None:
+        if self.world is None:        # the world failed to build: there are no tools to show
+            return
         ctx = self._context(None)
         announce(ctx, make_tools(ctx, ctx.namespace(), self.memory["_use_skills"]), self.memory["_use_skills"])
 
@@ -98,6 +103,11 @@ class Session:
                        review_s=None, memory=self.memory)
 
     # --- world --------------------------------------------------------------------------------------
+    def _clear_interrupt(self) -> None:
+        self._interrupt = False
+        if _js is not None and hasattr(_js, "clearInterrupt"):
+            _js.clearInterrupt()
+
     def _on_step(self) -> None:
         """Called every few physics steps. Messages can't arrive while model code runs, so the page's
         stop/interrupt buttons also set flags in shared memory (worker.js checkFlags)."""
@@ -130,7 +140,8 @@ class Session:
         if "skills" in msg:
             self.memory["_use_skills"] = bool(msg["skills"])
         llm = make_llm(msg.get("model"))
-        self._stop = self._interrupt = False
+        self._stop = False
+        self._clear_interrupt()
         ctx = self._context(llm)
         label = policy_cls.label + (f" with {llm.name}" if policy_cls.uses_llm else "")
         emit({"type": "episode", "task": task, "policy": policy_cls.name})
@@ -152,7 +163,8 @@ class Session:
             traceback.print_exc()
             ctx.status("error", str(e)[:200])
         finally:
-            self._stop = self._interrupt = False
+            self._stop = False
+            self._clear_interrupt()
 
 
 __all__ = ["Session", "scenes", "skills_of"]

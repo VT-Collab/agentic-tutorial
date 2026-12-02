@@ -152,9 +152,9 @@ form { display: flex; gap: 6px; margin: 0; }
 .providers button { flex: 1; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
 #model-note { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
 
-#fail { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(1, 4, 9, 0.7); padding: 16px; }
+#fail, #noscript { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(1, 4, 9, 0.7); padding: 16px; }
 #fail[hidden] { display: none; }
-#fail .box { max-width: 520px; background: #21262d; border: 1px solid var(--line); border-radius: 6px; padding: 20px 24px; }
-#fail h2 { margin: 0 0 8px; font-size: 20px; color: #ff7b72; }
+#fail .box, #noscript .box { max-width: 520px; background: #21262d; border: 1px solid var(--line); border-radius: 6px; padding: 20px 24px; }
+#fail h2, #noscript h2 { margin: 0 0 8px; font-size: 20px; color: #ff7b72; }
 #fail #fail-why { margin: 0 0 10px; color: #ff7b72; }
-#fail p { margin: 0; color: var(--ink-2); line-height: 1.4; }
+#fail p, #noscript p { margin: 0; color: var(--ink-2); line-height: 1.4; }
