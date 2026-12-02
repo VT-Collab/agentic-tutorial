@@ -1,4 +1,4 @@
-import{o as Sn,a as $a,g as hc,c as uc,s as dc}from"./models-B3_P4pnX.js";/**
+import{o as Sn,a as $a,g as hc,c as uc,s as dc}from"./models-BSDjGQ3Z.js";/**
  * @license
  * Copyright 2010-2024 Three.js Authors
  * SPDX-License-Identifier: MIT

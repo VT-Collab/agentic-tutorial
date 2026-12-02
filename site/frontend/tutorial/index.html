@@ -841,7 +841,7 @@ imageio.mimsave("agentic_policy_memory.gif", frames, fps=10, loop=0)
         <div class="cell restore" data-scope="hazard" data-restore="sim observe push rotate prompt execute"
              data-title="Start again from the policy of Steps 1 to 6"></div>
         <div class="cell setup"><script type="text/x-python">
-SEED = 22    # as in the paper's runs of this section: the block enters the region
+SEED = 22    # the paper uses seed 0; in the browser the block enters the region on seed 22
 sim.reset(seed=SEED); frames = [sim.render()]; torch.manual_seed(SEED)
 </script></div>
         <div class="cell" data-id="hazard"><script type="text/x-python">
@@ -886,9 +886,10 @@ print(f"Goal coverage {sim._get_coverage():.2f}.")
 imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
-          This does not keep the block out. In the paper's run (seed 22) the third action rotates the block 18 px into
-          the region while its centre of mass is still 54 px outside, the fourth takes it 32 px inside, and only the
-          fifth carries it out. Your run may differ: the browser's model samples differently. A rule in the
+          This does not keep the block out. In the paper's run (seed 0) the first action leaves the block 27 px inside
+          the region while its centre of mass is still 48 px outside. The browser's model samples differently, and on
+          seed 0 it misses the region; on seed 22 it rotates the block 18 px into the region, then 32 px, before carrying
+          it out. Your run may differ. A rule in the
           prompt is guidance; a rule in code is a constraint. Every rule that must hold belongs in code, stated in the
           prompt too, with what it constrains reported in every observation.
         </p>
@@ -902,7 +903,7 @@ imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
         <div class="cell restore" data-scope="stop" data-restore="sim observe push rotate prompt execute hazard"
              data-title="Start again from Steps 1 to 6, with the keep-out region"></div>
         <div class="cell setup"><script type="text/x-python">
-SEED = 22    # as in the paper's runs of this section: the block enters the region
+SEED = 0    # as in the paper: the first action takes the block into the region
 sim.reset(seed=SEED); frames = [sim.render()]; torch.manual_seed(SEED)
 </script></div>
         <div class="cell local episode"><script type="text/x-python">

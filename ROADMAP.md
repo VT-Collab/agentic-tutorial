@@ -34,6 +34,15 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## Paper figures, v15 (2026-12-02)
+Data: claude_work/paper_figures/data = paper_check runs/gpu (the manuscript's code boxes, all 21 identical to v15, run locally in paper-check on the laptop GPU).
+- [x] Fig 3 (episode): actions in the code font (LM Mono, as \texttt)
+- [x] Fig 4 (keep-out): seed 0 (Dylan's local run fails on seed 0 too; rerun 2026-12-02 reproduces it), code font, waypoints, less text
+- [x] Site: browser (CPU) seed 0 misses the region in the keep-out loop but matches the paper in the stop loop, so keep-out stays SEED = 22 (text says the paper uses 0), stop is SEED = 0. Built, not committed.
+- [x] Fig 5 (showcase): tools panel as vector text, nothing cut off
+- [x] export pdf/svg to for_overleaf, paste-guide entry
+- [ ] Ben: upload (paste guide 11), pick episode.pdf or alternatives/episode_waypoints.pdf
+
 ## Link preview and SEO (2026-12-02)
 - [x] img/preview.png (1200x630, showcase image + title); Open Graph / Twitter tags on all three pages (absolute URLs)
 - [x] Titles (<= 60 chars) and descriptions (<= 160) per page with the search terms (agentic policies, LLM/VLM robot

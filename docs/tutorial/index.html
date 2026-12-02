@@ -24,9 +24,9 @@
   <meta name="twitter:description" content="Step-by-step tutorial: an off-the-shelf language model controls a robot through tool calls on Push-T. Run the paper's Python code in your browser." />
   <meta name="twitter:image" content="https://collab.me.vt.edu/agentic-tutorial/img/preview.png" />
   <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": ["LearningResource", "TechArticle"], "headline": "Agentic Policies: A Tutorial", "name": "Build an Agentic Policy", "url": "https://collab.me.vt.edu/agentic-tutorial/tutorial/", "image": "https://collab.me.vt.edu/agentic-tutorial/img/preview.png", "learningResourceType": "Tutorial", "inLanguage": "en", "isAccessibleForFree": true, "keywords": "agentic policy, agentic policies, LLM robot control, vision-language model robot control, VLM robotics, tool calling, LLM agents for robotics, robot manipulation, Push-T, MuJoCo, robotics tutorial", "author": [{"@type": "Person", "name": "Benjamin A. Christie", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Simon Stepputtis", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Dylan P. Losey", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}], "publisher": [{"@type": "ResearchOrganization", "name": "Collaborative Robotics Lab (Collab), Virginia Tech", "url": "https://collab.me.vt.edu"}, {"@type": "ResearchOrganization", "name": "Thinking Embodied Agents Lab (TEA Lab)", "url": "https://tealab.ai"}], "funder": {"@type": "Organization", "name": "U.S. National Science Foundation"}, "teaches": ["How agentic policies control robots with off-the-shelf language and vision-language models", "Designing tools, prompts and runtimes for LLM robot control", "Grounding, learning (memory) and safety for agentic robot policies"], "programmingLanguage": "Python", "isPartOf": {"@type": "WebSite", "name": "Agentic Policies", "url": "https://collab.me.vt.edu/agentic-tutorial/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Agentic Policies", "item": "https://collab.me.vt.edu/agentic-tutorial/"}, {"@type": "ListItem", "position": 2, "name": "Tutorial", "item": "https://collab.me.vt.edu/agentic-tutorial/tutorial/"}]}]}</script>
-  <script type="module" crossorigin src="/agentic-tutorial/assets/tutorial--s1TKO7o.js"></script>
-  <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/models-B3_P4pnX.js">
-  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/tutorial-z_cKXL0P.css">
+  <script type="module" crossorigin src="/agentic-tutorial/assets/tutorial-BirKIVuI.js"></script>
+  <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/models-BSDjGQ3Z.js">
+  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/tutorial-DXNzfrPn.css">
 </head>
 <body>
   <main>
@@ -843,7 +843,7 @@ imageio.mimsave("agentic_policy_memory.gif", frames, fps=10, loop=0)
         <div class="cell restore" data-scope="hazard" data-restore="sim observe push rotate prompt execute"
              data-title="Start again from the policy of Steps 1 to 6"></div>
         <div class="cell setup"><script type="text/x-python">
-SEED = 22    # as in the paper's runs of this section: the block enters the region
+SEED = 22    # the paper uses seed 0; in the browser the block enters the region on seed 22
 sim.reset(seed=SEED); frames = [sim.render()]; torch.manual_seed(SEED)
 </script></div>
         <div class="cell" data-id="hazard"><script type="text/x-python">
@@ -888,9 +888,10 @@ print(f"Goal coverage {sim._get_coverage():.2f}.")
 imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
-          This does not keep the block out. In the paper's run (seed 22) the third action rotates the block 18 px into
-          the region while its centre of mass is still 54 px outside, the fourth takes it 32 px inside, and only the
-          fifth carries it out. Your run may differ: the browser's model samples differently. A rule in the
+          This does not keep the block out. In the paper's run (seed 0) the first action leaves the block 27 px inside
+          the region while its centre of mass is still 48 px outside. The browser's model samples differently, and on
+          seed 0 it misses the region; on seed 22 it rotates the block 18 px into the region, then 32 px, before carrying
+          it out. Your run may differ. A rule in the
           prompt is guidance; a rule in code is a constraint. Every rule that must hold belongs in code, stated in the
           prompt too, with what it constrains reported in every observation.
         </p>
@@ -904,7 +905,7 @@ imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
         <div class="cell restore" data-scope="stop" data-restore="sim observe push rotate prompt execute hazard"
              data-title="Start again from Steps 1 to 6, with the keep-out region"></div>
         <div class="cell setup"><script type="text/x-python">
-SEED = 22    # as in the paper's runs of this section: the block enters the region
+SEED = 0    # as in the paper: the first action takes the block into the region
 sim.reset(seed=SEED); frames = [sim.render()]; torch.manual_seed(SEED)
 </script></div>
         <div class="cell local episode"><script type="text/x-python">
