@@ -13,12 +13,16 @@ let TopKTopP = null;
 const CHUNK = 64 << 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A failed piece is tried again (the page is told, so the card does not just stand still): six tries for a dropped
+// connection or a server error, with a longer wait when the server limits downloads (429). A 4xx that cannot pass
+// (403, 404, 416) fails at once.
+const passes = (status) => !status || status >= 500 || status === 408 || status === 429;
 async function piece(url, a, b, onBytes) {
   for (let attempt = 0; ; attempt++) {
     try {
       const r = await fetch(url, { headers: { Range: `bytes=${a}-${b}` } });
       if (r.status === 200) { r.body?.cancel(); return null; }       // no ranges: let Transformers.js download it
-      if (r.status !== 206) throw new Error(`HTTP ${r.status} for ${url}`);
+      if (r.status !== 206) throw Object.assign(new Error(`HTTP ${r.status} for ${url}`), { status: r.status });
       const total = Number(r.headers.get("content-range")?.split("/")[1]);
       const want = Math.min(b, total - 1) - a + 1;
       const reader = r.body.getReader(), parts = [];
@@ -33,19 +37,23 @@ async function piece(url, a, b, onBytes) {
       if (got !== want) throw new Error("the connection dropped mid-file (partial)");
       return { blob: new Blob(parts), total };
     } catch (err) {
-      if (attempt >= 5) throw err;
-      await sleep(1000 * 2 ** attempt);
+      if (attempt >= 5 || !passes(err.status)) throw err;
+      postMessage({ type: "retrying", error: String(err.message || err) });
+      await sleep(err.status === 429 ? 15_000 : 1000 * 2 ** attempt);
     }
   }
 }
 
 // Fetches url into the cache piece by piece; returns false if the server can't send pieces.
+// If the browser refuses a piece (a private window, or little space), that piece and the later ones stay in memory
+// for this visit, as the whole file would without the cache: the model still loads, and the page says it was not kept.
+const unkept = new Map();      // key -> Response parts held in memory
 async function prefetch(store, url, file) {
   if ((await store.match(url)) || (await store.match(`${url}?parts`))) return true;
   let total = Infinity;
   for (let i = 0, start = 0; start < total; i++, start += CHUNK) {
     const key = `${url}?part=${i}`;
-    const kept = await store.match(key);
+    const kept = unkept.get(key) || (await store.match(key));
     if (kept) {
       total = Number(kept.headers.get("x-total"));
     } else {
@@ -53,15 +61,20 @@ async function prefetch(store, url, file) {
       const p = await piece(url, start, start + CHUNK - 1, progress);
       if (!p) return false;
       total = p.total;
+      const part = () => new Response(p.blob, { headers: { "x-total": String(total) } });
       try {
-        await store.put(key, new Response(p.blob, { headers: { "x-total": String(total) } }));
-      } catch (err) {
-        throw new Error(`The browser couldn't keep the model's files (${err.message}). It needs ${Math.ceil(total / 1e9 * 10) / 10} GB free on disk.`);
+        if (unkept.size) throw new Error("not kept");
+        await store.put(key, part());
+      } catch {
+        if (!unkept.size) postMessage({ type: "unkept" });
+        unkept.set(key, part());
       }
     }
     postMessage({ type: "progress", p: { status: "progress", file, loaded: Math.min(start + CHUNK, total), total } });
   }
-  await store.put(`${url}?parts`, new Response(String(Math.ceil(total / CHUNK)), { headers: { "x-total": String(total) } }));
+  const index = () => new Response(String(Math.ceil(total / CHUNK)), { headers: { "x-total": String(total) } });
+  if (unkept.size) unkept.set(`${url}?parts`, index());
+  else await store.put(`${url}?parts`, index()).catch(() => { postMessage({ type: "unkept" }); unkept.set(`${url}?parts`, index()); });
   return true;
 }
 
@@ -71,18 +84,29 @@ function pieceCache(store) {
     async match(key) {
       const whole = await store.match(key);
       if (whole) return whole;
-      const index = await store.match(`${key}?parts`);
+      const get = async (k) => unkept.get(k)?.clone() || (await store.match(k));
+      const index = await get(`${key}?parts`);
       if (!index) return undefined;
       const n = Number(await index.text()), total = index.headers.get("x-total");
       const blobs = [];
       for (let i = 0; i < n; i++) {
-        const r = await store.match(`${key}?part=${i}`);
+        const r = await get(`${key}?part=${i}`);
         if (!r) return undefined;
         blobs.push(await r.blob());
       }
       return new Response(new Blob(blobs), { headers: { "content-length": total, "content-type": "application/octet-stream" } });
     },
     put: (key, response) => store.put(key, response),
+  };
+}
+
+// A stored model loads without the network. Transformers.js 4.3.2 asks the repository's main branch whether
+// tokenizer_config.json exists on every load; the pinned commit answers instead, and from the cache when the file is
+// there (after a download or a folder import).
+function pinnedFetch(store, repo, revision) {
+  return async (url, init) => {
+    url = String(url).replace(`/${repo}/resolve/main/`, `/${repo}/resolve/${encodeURIComponent(revision)}/`);
+    return (await store?.match(url)) || fetch(url, init);
   };
 }
 
@@ -127,6 +151,7 @@ self.onmessage = async ({ data: m }) => {
       const progress_callback = (p) => postMessage({ type: "progress", p });
       let store = null;
       try { store = await caches.open(T.env.cacheKey); } catch {}     // no Cache API (private windows): plain download
+      T.env.fetch = pinnedFetch(store, m.repo, m.revision);
       if (store) {
         const file = `onnx/model${m.dtype === "fp32" ? "" : `_${m.dtype}`}.onnx`;
         const url = `${T.env.remoteHost.replace(/\/$/, "")}/${m.repo}/resolve/${encodeURIComponent(m.revision)}/${file}`;
@@ -147,6 +172,7 @@ self.onmessage = async ({ data: m }) => {
         }
         template = await r.text();
       }
+      unkept.clear();                            // the model holds its own copy of the weights now
       stopper = new T.InterruptableStoppingCriteria();
       postMessage({ type: "loaded" });
     } else if (m.type === "generate") {

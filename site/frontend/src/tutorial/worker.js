@@ -52,7 +52,8 @@ onmessage = async (e) => {
       await py.runPythonAsync(msg.code);
     } catch (err) {
       const lines = String(err.message || err).trim().split("\n").filter((l) => !l.includes('File "/lib/python'));
-      error = lines.at(-1).startsWith("KeyboardInterrupt") ? "Stopped." : lines.slice(-6).join("\n");
+      const last = lines.at(-1), model = /^(?:runtime\.)?ModelError: /;      // ModelError: the message alone (runtime.py)
+      error = last.startsWith("KeyboardInterrupt") ? "Stopped." : model.test(last) ? last.replace(model, "") : lines.slice(-6).join("\n");
     }
     postMessage(JSON.stringify({ type: "done", id: msg.id, error }));
   }

@@ -30,7 +30,7 @@ const START = { polys: [[[-60, 0], [60, 0], [60, 30], [-60, 30]], [[-15, 30], [1
   keep_out: null };
 const live = [];           // frames waiting to be drawn
 let last = null;
-let replay = null;         // {frames, i} while an episode replays
+let replay = null;         // {frames, i, t} while an episode replays
 let steps = 0;
 
 function show(f) {
@@ -50,8 +50,10 @@ let lastReplay = 0;
   if (replay) {
     if (now - lastReplay >= 1000 / REPLAY_FPS) {
       lastReplay = now;
-      show(replay.frames[replay.i++]);
-      $("t").textContent = replay.i;
+      const f = replay.frames[replay.i++];
+      show(f);
+      if (f.action) replay.t++;                 // control steps, as in a live run: not the start pose
+      $("t").textContent = replay.t;
       if (replay.i >= replay.frames.length) replay = null;
     }
   } else if (live.length) {
@@ -73,12 +75,13 @@ function addEpisode(name, frames) {
     b.dataset.name = name;
     $("episodes").append(b);
   }
+  b.disabled = busy;
   b.textContent = `▶ ${name}`;
-  b.title = `Replay "${name}" (${frames.length} steps)`;
+  b.title = `Replay "${name}" (${frames.filter((f) => f.action).length} steps)`;
   b.onclick = () => {
     const ep = episodes.get(name);
     live.length = 0;
-    replay = { frames: ep.frames, i: 0 };
+    replay = { frames: ep.frames, i: 0, t: 0 };
     clearLog();
     for (const [o, r] of ep.decisions) decision(o, r);
   };
@@ -87,7 +90,7 @@ function addEpisode(name, frames) {
 
 // --- decisions ---------------------------------------------------------------------------
 let k = 0;
-let decisions = [];      // [observation, reply] since the last cell started
+let decisions = [];      // [observation, reply] since the last cell that moved the robot or called the model
 function clearLog() {
   k = 0; decisions = [];
   $("k").textContent = 0;
@@ -134,7 +137,8 @@ function startWorker() {
   ready = new Promise((resolve, reject) => {
     const fail = (error) => { setPy("Python failed to load"); worker = null; reject(new Error(`Python failed to load: ${error}`)); };
     if (!self.crossOriginIsolated) {     // coi-serviceworker reloads the page once to get here
-      return fail("reload the page (it needs cross-origin isolation for shared memory)");
+      return fail(navigator.serviceWorker?.controller ? "reload the page (it needs cross-origin isolation for shared memory)"
+        : "this browser did not start the page's service worker, which the page needs for shared memory. Allow site data (cookies) for this site, then reload");
     }
     worker.onerror = (e) => fail(e.message || "the worker crashed");
     worker.onmessage = (e) => {
@@ -167,19 +171,22 @@ async function handle(m) {
   switch (m.type) {
     case "status": setPy(m.text); break;
     case "stdout": if (currentOut) { currentOut.hidden = false; currentOut.textContent += m.text + "\n"; } break;
-    case "frame": replay = null; live.push(m); $("t").textContent = ++steps; break;
-    case "decision": decision(m.observation, m.reply); break;
+    case "frame": fresh(); replay = null; live.push(m); if (m.action) steps++; $("t").textContent = steps; break;
+    case "decision": fresh(); decision(m.observation, m.reply); break;
     case "episode": addEpisode(partOf(currentCell) || m.name, m.frames); break;
     case "llm": {
-      let text = null, error = null;
+      let text = null, error = null, req = null;
       try {
-        const req = JSON.parse(m.body);
+        req = JSON.parse(m.body);
         setPy(models.loaded(req.model) ? `${req.model} is thinking…` : `loading ${req.model}…`);
-        text = await models.chat(req, progress);
+        text = await models.chat(req, (r) => progress(r, req.model));
         modelLoaded(req.model);
       } catch (err) {
         error = String(err.message || err);
-        if (err.gpu) $("model-state").textContent = error;
+        if (err.gpu) card(error);
+        if (req && models.busy(req.model)) models.load(req.model).then(() => modelLoaded(req.model),     // Stop while loading: the load goes on
+          (e) => loadFailed(req.model, e));
+        else if (req && MODELS[req.model] && !models.loaded(req.model)) loadFailed(req.model, err);      // the load failed
       }
       setPy("running…");
       reply(text, error);
@@ -194,6 +201,17 @@ async function handle(m) {
   }
 }
 
+// The transcript and the counters show the last cell that moved the robot or called the model: a cell that only
+// prints or defines things leaves them as they are. t counts control steps, not the start pose.
+let clearPending = false;
+function fresh() {
+  if (!clearPending) return;
+  clearPending = false;
+  steps = 0;
+  $("t").textContent = 0;
+  clearLog();
+}
+
 let nextId = 0;
 let queue = Promise.resolve();
 function runPython(code, out, { quiet = false } = {}) {
@@ -204,12 +222,9 @@ function runPython(code, out, { quiet = false } = {}) {
     } catch (err) {
       return err.message;
     }
+    if (stopped && !quiet) return "Stopped.";      // Stop was pressed before this cell started
     currentOut = out;
-    if (!quiet) {
-      steps = 0;
-      $("t").textContent = 0;
-      clearLog();
-    }
+    if (!quiet) clearPending = true;
     setPy("running…");
     $("stop").hidden = false;
     const id = ++nextId;
@@ -224,7 +239,45 @@ function runPython(code, out, { quiet = false } = {}) {
   return queue;
 }
 
-$("stop").onclick = () => { if (batch) batch.cancelled = true; if (ctrl) Atomics.store(ctrl, 2, 1); models.stop(); };
+$("stop").onclick = () => { stopped = true; if (ctrl) Atomics.store(ctrl, 2, 1); models.stop(); };
+
+// One thing runs at a time: while a cell (with the cells it needs), a section or Run all runs, every Run button
+// is off, so two chains never interleave. Stop ends the current cell and keeps the rest of the chain from starting.
+let busy = false;
+let stopped = false;
+async function exclusive(f) {
+  if (busy || asking) return false;        // asking: the "Run all" question is being prepared or is open
+  setBusy(true);
+  stopped = false;
+  try {
+    return await f();
+  } finally {
+    setBusy(false);
+  }
+}
+// Replays are off too: a live run draws on the same arena and writes the same transcript.
+function setBusy(on) {
+  busy = on;
+  for (const b of document.querySelectorAll(".cell .run, .run-batch, #episodes button")) b.disabled = on;
+}
+// A Run click (or Shift+Enter). Running or editing the reader's own version of what a worked solution defines
+// (rotate_block in Push-A) un-chooses the solution below it, so that the reader's code runs next time. The setup
+// and "start again" cells of the section do not, and neither does a click that is ignored because something runs.
+function runClicked(cell) {
+  return exclusive(() => {
+    unchoose(cell);
+    return run(cell);
+  });
+}
+const defs = (c) => [...c.view.state.doc.toString().matchAll(/^(?:async\s+)?def\s+(\w+)/gm)].map((m) => m[1]);
+function unchoose(cell) {
+  if (cell.optional || cell.restore) return;
+  const mine = defs(cell);
+  const i = cells.indexOf(cell);
+  for (const c of cells.slice(i + 1)) {
+    if (c.optional && c.scope === cell.scope && defs(c).some((n) => mine.includes(n))) c.chosen = false;
+  }
+}
 
 // --- cells -------------------------------------------------------------------------------
 // Running a cell first runs the cells it needs that haven't run yet: the unrun cells above it in its own scope,
@@ -288,20 +341,21 @@ for (const el of document.querySelectorAll(".cell")) {
     + (restore ? "" : '<button class="reset" title="Back to the original code">reset</button>')
     + '<button class="copy" title="Copy the code">Copy</button></div>'
     + '<div class="editor"></div><pre class="out" hidden></pre>';
-  const cell = { el, original, scope, ran: false, chosen: false, optional: el.classList.contains("optional"),
+  const cell = { el, original, scope, restore, ran: false, chosen: false, optional: el.classList.contains("optional"),
     episode: el.classList.contains("episode"), setup: el.classList.contains("setup"),
     local: el.classList.contains("local") };
   cell.key = `tt:v1:${cells.length}:${hash(original)}`;
   cell.view = new EditorView({
     doc: (!restore && load(cell.key)) || original,
     parent: el.querySelector(".editor"),
-    extensions: [basicSetup, python(), EditorView.lineWrapping, ...(restore ? [EditorView.editable.of(false)] : []),
-      dark, keymap.of([{ key: "Shift-Enter", run: () => { run(cell); return true; } }]),
+    // the Shift-Enter binding comes first: basicSetup's own keymap would insert a line break instead
+    extensions: [keymap.of([{ key: "Shift-Enter", run: () => { runClicked(cell); return true; } }]),
+      basicSetup, python(), EditorView.lineWrapping, ...(restore ? [EditorView.editable.of(false)] : []), dark,
       EditorView.updateListener.of((u) => { if (u.docChanged && !quiet) { save(cell); stale(cell); } })],
   });
-  el.querySelector(".run").onclick = () => run(cell);
+  el.querySelector(".run").onclick = () => runClicked(cell);
   copyButton(el.querySelector(".copy"), () => cell.view.state.doc.toString());
-  if (!restore) el.querySelector(".reset").onclick = () => setCode(cell, cell.original);
+  if (!restore) el.querySelector(".reset").onclick = () => resetCell(cell);
   if (el.classList.contains("boiler") || restore) {          // fold setup code away, one click to open
     const d = document.createElement("details");
     d.className = "fold";
@@ -313,12 +367,29 @@ for (const el of document.querySelectorAll(".cell")) {
   cells.push(cell);
 }
 
+// "reset" puts a cell back to its original code; on an unedited cell it does nothing (so nothing is marked to run
+// again).
+function resetCell(cell) {
+  if (cell.view.state.doc.toString() === cell.original) return false;
+  const chosen = cells.map((c) => c.chosen);
+  setCode(cell, cell.original);
+  cells.forEach((c, i) => { c.chosen = chosen[i]; });      // a reset is not the reader's own version: a chosen solution stays
+  return true;
+}
+
 // An edited cell, and the cells after it that may use what it defines, run again next time.
+// In a section with a restore cell, the restore cell runs again first: the section's cells may change what they
+// run on (the keep-out cell wraps observe and extends rho), so they must not run twice on top of themselves.
+// c.edits counts the edits that made c stale: a cell that was running during one runs again next time.
 function stale(cell) {
   const i = cells.indexOf(cell);
+  const again = (c) => { c.ran = false; c.edits = (c.edits || 0) + 1; };
   for (const c of cells.slice(i)) {
-    if (c === cell || c.scope === cell.scope || cell.scope === "base") c.ran = c.done = false;
+    if (c === cell || c.scope === cell.scope || cell.scope === "base") { again(c); c.done = false; }
   }
+  // a cell that defines things: the whole section (an episode or a report only reads, so the cells above it stay)
+  if (cell.scope !== "base" && !cell.local) for (const c of cells) if (c.scope === cell.scope) again(c);
+  unchoose(cell);
   cell.el.querySelector(".state").textContent = "";
   refreshToc();
 }
@@ -407,25 +478,20 @@ $("notebook").addEventListener("scroll", () => {
 // --- run all / run section ------------------------------------------------------------------
 // Runs cells in order (each with what it needs), stopping at the first error or at Stop. Run all skips
 // "Your turn", which only runs from its own button or cells.
-let batch = null;
-async function runBatch(list, button) {
-  if (batch) return;
-  batch = { cancelled: false };
-  const buttons = [...document.querySelectorAll(".run-batch")];
-  const label = button.textContent;
-  buttons.forEach((b) => { b.disabled = true; });
-  try {
-    for (const [i, c] of list.entries()) {
-      if (batch.cancelled) break;
-      if (c.optional && !c.chosen) continue;
-      button.textContent = `Running ${i + 1} of ${list.length}…`;
-      if (!(await run(c))) break;
+function runBatch(list, button) {
+  return exclusive(async () => {
+    const label = button.textContent;
+    try {
+      for (const [i, c] of list.entries()) {
+        if (stopped) break;
+        if (c.optional && !c.chosen) continue;
+        button.textContent = `Running ${i + 1} of ${list.length}…`;
+        if (!(await run(c))) break;
+      }
+    } finally {
+      button.textContent = label;
     }
-  } finally {
-    batch = null;
-    button.textContent = label;
-    buttons.forEach((b) => { b.disabled = false; });
-  }
+  });
 }
 
 for (const section of document.querySelectorAll("#notebook section")) {
@@ -437,15 +503,29 @@ for (const section of document.querySelectorAll("#notebook section")) {
   b.onclick = () => runBatch(mine, b);
   section.querySelector("h2").append(b);
 }
-const RUN_ALL_DECISIONS = 60;     // about what Run all asks of the model (seed 0)
-$("run-all").onclick = () => {
-  const spec = MODELS[$("model").value];
-  const name = $("model").value;
-  if (spec?.device === "wasm" && !confirm(`Run all asks ${name} for about ${RUN_ALL_DECISIONS} decisions. On a laptop CPU `
-    + `that takes about ${Math.round((RUN_ALL_DECISIONS * spec.secondsPerDecision) / 60)} minutes`
-    + `${models.loaded(name) ? "" : `, after a ${spec.size} download the first time`}. Run all?`)) return;
+const RUN_ALL_DECISIONS = 80;     // what Run all asks of the model: measured 82 decisions and the report (CPU option)
+let answered = -1000;
+let asking = false;               // a second click while the question is prepared or open asks nothing
+$("run-all").onclick = async () => {
+  // a double-click asks once: also in Firefox, where the second click arrives after the question has closed
+  if (busy || asking || performance.now() - answered < 500) return;
+  asking = true;
+  try {
+    if (!(await runAllConfirmed())) return;
+  } finally {
+    asking = false;
+    answered = performance.now();
+  }
   runBatch(cells.filter((c) => !c.el.closest("#diy")), $("run-all"));
 };
+async function runAllConfirmed() {
+  const spec = MODELS[$("model").value];
+  const name = $("model").value;
+  const have = spec?.device === "wasm" && (models.loaded(name) || (await models.stored(name)));
+  return !(spec?.device === "wasm" && !confirm(`Run all asks ${name} for about ${RUN_ALL_DECISIONS} model calls. At ${spec.secondsPerDecision} seconds `
+    + `or more per call on a CPU, that takes ${Math.round((RUN_ALL_DECISIONS * spec.secondsPerDecision) / 60)} minutes or longer`
+    + `${have ? "" : `, after a ${spec.size} download the first time`}. Run all?`));
+}
 
 function setCode(cell, code, { persist = true } = {}) {
   quiet = !persist;
@@ -455,7 +535,7 @@ function setCode(cell, code, { persist = true } = {}) {
 
 $("reset-all").onclick = () => {
   if (!confirm("Put every cell back to its original code? Your edits are lost.")) return;
-  for (const c of cells) if (c.view.state.facet(EditorView.editable)) setCode(c, c.original);
+  for (const c of cells) if (!c.restore) resetCell(c);
   try { for (const key of Object.keys(localStorage)) if (key.startsWith("tt:")) localStorage.removeItem(key); } catch {}
   setModel($("model").value);
 };
@@ -475,20 +555,39 @@ $("download").onclick = () => {
 
 async function run(cell) {
   if (cell.optional) cell.chosen = true;
-  if (cell.episode) {            // a new episode: a fresh simulator and the model's seed, as in a fresh script
+  // This section's cells all run again, from its "start again" cell, when another section ran since, when one of
+  // its defining cells runs a second time, or when one of them did not finish (an error, Stop, an edit while it
+  // ran). Such a cell may change what it runs on (the keep-out cell wraps observe), so it never runs twice on top
+  // of itself. Episodes and "setup" cells (a seed, a reset) only use what the others define and can repeat.
+  const mine = cells.filter((c) => c.scope === cell.scope);
+  const restart = cell.scope !== "base" && ((cell.ran && !cell.local && !cell.setup) || mine.some((c) => !c.local && c.tried && !c.ran));
+  if (cell.scope !== lastScope || restart) for (const c of mine) c.ran = c.tried = false;
+  lastScope = cell.scope;
+  // What runs first: this section's unrun cells above this one, and the unrun definitions of Steps 1 to 6. Step 6's
+  // episode is not one of them: another section gets execute from its "start again" cell.
+  const above = cells.slice(0, cells.indexOf(cell));
+  const needed = () => above.filter((c) => !c.ran && !(c.optional && !c.chosen)
+    && (c.scope === cell.scope || (c.scope === "base" && !c.local && !c.episode)));
+  // A new episode starts from a fresh simulator and the model's seed, as in a fresh script: whether it is the cell
+  // that was clicked or one that runs first (Step 6's episode before a cell that prints from it).
+  const episode = [...needed(), cell].find((c) => c.episode);
+  if (episode) {
     for (const c of cells) {
-      if (c.el.dataset.id === "sim" || c.el.dataset.id === "model" || (c.setup && c.scope === cell.scope)) c.ran = false;
+      if (c.el.dataset.id === "sim" || c.el.dataset.id === "model" || (c.setup && c.scope === episode.scope)) c.ran = c.tried = false;
     }
   }
-  if (cell.scope !== lastScope) {      // another section ran since: this one's cells run again
-    for (const c of cells) if (c.scope === cell.scope) c.ran = false;
-  }
-  lastScope = cell.scope;
-  for (const c of cells) {
+  const need = needed();
+  const state = cell.el.querySelector(".state");
+  if (need.length) state.textContent = `running ${need.length} earlier cell${need.length > 1 ? "s" : ""} first…`;
+  for (const c of [...need, cell]) {
+    if (stopped) {                       // Stop came between two cells: nothing failed, so nothing is opened or scrolled to
+      state.textContent = "Stopped before this cell ran.";
+      return false;
+    }
     if (c === cell) break;
-    if (c.ran || (c.optional && !c.chosen)) continue;
-    if (c.scope !== cell.scope && (c.scope !== "base" || c.local)) continue;
     if (!(await runOne(c))) {
+      if (stopped) { state.textContent = "Stopped before this cell ran."; return false; }
+      state.textContent = "";
       c.fold?.setAttribute("open", "");
       c.el.scrollIntoView({ behavior: "smooth", block: "center" });
       return false;
@@ -512,13 +611,17 @@ async function runOne(cell) {
   out.hidden = true;
   out.textContent = "";
   out.classList.remove("error");
-  state.textContent = worker ? "queued…" : "loading Python (first run only)…";
+  state.textContent = worker ? "running…" : "loading Python (first run only)…";
   cell.el.classList.add("running");
-  const error = await runPython(cell.view.state.doc.toString(), out);
+  cell.tried = true;
+  const before = cell.edits;
+  const code = cell.view.state.doc.toString();
+  const error = await runPython(code, out);
   cell.el.classList.remove("running");
-  cell.ran = !error;
-  if (!error) cell.done = true;
-  state.textContent = error ? "" : ranText(cell.view.state.doc.toString());
+  const edited = cell.edits !== before;  // an edit made this cell stale while it ran: what ran may be out of date
+  cell.ran = !error && !edited;
+  if (!error && !edited) cell.done = true;
+  state.textContent = error ? "" : edited ? "Ran, but its section was edited meanwhile: runs again next time." : ranText(code);
   refreshToc();
   if (error) {
     out.hidden = false;
@@ -529,19 +632,50 @@ async function runOne(cell) {
 }
 
 // --- model card ----------------------------------------------------------------------------
-function progress(r) {
+// The card's text is about the model in the menu. A model that the reader started and then left for another one
+// keeps loading (a download is not thrown away); the card says so after its own text, so that "No download" is
+// never shown alone while 1.5 GB arrive.
+let cardText = "";
+const background = {};       // name -> its latest progress text, while it loads and is not the model in the menu
+function card(text = cardText) {
+  cardText = text;
+  const others = Object.keys(MODELS).filter((n) => n !== $("model").value && models.busy(n));
+  $("model-state").textContent = text + others.map((n) => ` In the background: ${background[n] || `Loading ${n}…`}`).join("");
+}
+
+function showProgress(r) {
   $("model-bar").hidden = false;
   $("model-fill").style.width = `${Math.round((r.progress || 0) * 100)}%`;
-  $("model-state").textContent = r.text;
+  card(r.text);
+}
+function progress(r, name) {
+  background[name] = r.text;
+  if (name !== $("model").value) {               // a model still loading after the reader picked another
+    // the other LittleLamb option releases the menu's model when its own build starts: stop saying "is loaded"
+    if (/ is loaded on /.test(cardText) && !models.loaded($("model").value)) return showModel();
+    return card();
+  }
+  showProgress(r);
 }
 
 const where = (name) => (MODELS[name].device === "wasm" ? "CPU" : "GPU");
 
 function modelLoaded(name) {
-  if (name !== $("model").value) return;
-  $("model-state").textContent = `${name} is loaded on your ${where(name)}.`;
+  delete background[name];
+  if (name !== $("model").value) return showModel();     // it may have replaced the menu's model (the other LittleLamb option)
+  card(`${name} is loaded on your ${where(name)}.${models.note(name)}`);
   $("model-bar").hidden = true;
   $("load").hidden = true;
+}
+
+// A failed load reports on its own model's card only, and offers the Load button again
+function loadFailed(name, err) {
+  delete background[name];
+  if (name !== $("model").value) return card();
+  card(String(err.message || err));
+  $("model-bar").hidden = true;
+  $("load").hidden = false;
+  $("load").disabled = false;
 }
 
 // The menu picks the model that the paper's code talks to; its MODEL line stays as printed
@@ -549,26 +683,38 @@ function setModel(name) {
   worker?.postMessage({ type: "model", model: name });
 }
 
-function showModel() {
+// first: the page's first card in a browser without WebGPU explains why the CPU option is selected
+async function showModel({ first = false } = {}) {
   const name = $("model").value;
   setModel(name);
+  $("model-bar").hidden = true;
   if (name === STAND_IN) {
     $("load").hidden = true;
-    $("model-state").textContent = "The stand-in is a few if-statements that answer the way a model might. No download.";
+    card("The stand-in is a few if-statements that answer the way a model might. No download.");
   } else if (models.loaded(name)) {
     modelLoaded(name);
+  } else if (models.busy(name)) {
+    $("load").hidden = true;
+    $("model-bar").hidden = false;
+    card(background[name] || `Loading ${name}…`);      // where it is; its next progress event updates it
   } else {
     $("load").hidden = false;
     $("load").disabled = false;
     $("load").textContent = `Load ${name}`;
     const runs = `${name} runs on your ${where(name)}${where(name) === "CPU" ? ", more slowly than on a GPU" : ""}. `;
-    $("model-state").textContent = runs + `It downloads once (${MODELS[name].size}), then stays cached.`;
-    models.stored(name).then((yes) => {
-      if (yes && $("model").value === name && !models.loaded(name)) $("model-state").textContent = runs + "It's stored in this browser.";
-    });
+    const noGpu = `No WebGPU in this browser, so the model runs on your CPU: ${name}, `;
+    const standIn = "Or pick the stand-in, a few if-statements that need no download.";
+    card(first ? `${noGpu}${MODELS[name].size} the first time. ${standIn}` : runs + `It downloads once (${MODELS[name].size}), then stays cached.`);
+    const have = await models.stored(name);
+    if (have && $("model").value === name && !models.busy(name) && !models.loaded(name)) {     // still this card
+      card(first ? `${noGpu}stored in this browser. ${standIn}` : runs + "It's stored in this browser.");
+    }
   }
 }
-$("model").onchange = showModel;
+$("model").onchange = () => {
+  try { localStorage.setItem("tt-model", $("model").value); } catch {}       // remembered in this browser
+  showModel();
+};
 
 models.setGpuAdvice("Pick LittleLamb on your CPU in the model menu instead: slower, but it doesn't use the GPU.");
 
@@ -580,22 +726,21 @@ async function setupModelCard() {
   }
   $("model").add(new Option("Stand-in (no model, runs anywhere)", STAND_IN));
   $("model").value = g ? "LittleLamb-0.3B" : "LittleLamb-0.3B-CPU";       // the paper's model
+  const saved = load("tt-model");
+  if ([...$("model").options].some((o) => o.value === saved)) $("model").value = saved;
   if (!g) $("model-card").classList.add("off");
   $("load").onclick = async () => {
     const name = $("model").value;
     $("load").disabled = true;
     try {
-      await models.load(name, progress);
+      await models.load(name, (r) => progress(r, name));
       modelLoaded(name);
     } catch (err) {
-      $("model-state").textContent = String(err.message || err);
-      $("load").disabled = false;
+      loadFailed(name, err);
     }
   };
   setupFolder(g);
-  showModel();
-  if (!g) $("model-state").textContent = `No WebGPU in this browser, so the model runs on your CPU: ${$("model").value}, `
-    + `${MODELS[$("model").value].size} the first time. Or pick the stand-in, a few if-statements that need no download.`;
+  await showModel({ first: !g });
 }
 // the visitor's own copy of the model files (models.importFolder)
 function setupFolder(g) {
@@ -610,16 +755,16 @@ function setupFolder(g) {
     if (!files.length) return;
     $("folder").disabled = true;
     try {
-      const names = await models.importFolder(files, progress);
+      const names = await models.importFolder(files, showProgress);
       const name = names.find((n) => [...$("model").options].some((o) => o.value === n));
       if (name) {
         $("model").value = name;
-        showModel();
+        await showModel();
       }
-      $("model-state").textContent = name ? `${name} is stored in this browser. Load it to start.`
-        : `${names[0]} is stored in this browser, but it needs WebGPU, which this browser doesn't have.`;
+      card(name ? `${name} is stored in this browser. Load it to start.`
+        : `${names[0]} is stored in this browser, but it needs WebGPU, which this browser doesn't have.`);
     } catch (err) {
-      $("model-state").textContent = String(err.message || err);
+      card(String(err.message || err));
     }
     $("model-bar").hidden = true;
     $("folder").disabled = false;

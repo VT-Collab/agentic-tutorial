@@ -67,6 +67,10 @@ def manual_seed(n):
     _seed = int(n)
 
 
+class ModelError(Exception):
+    """The page's model did not answer (it could not load, or failed). The cell shows the message alone."""
+
+
 def generate(model, messages, tools=None, enable_thinking=False, max_new_tokens=64, temperature=0.7,
              top_p=0.8, top_k=20):
     """One model call. Tools are Python functions; their descriptions join the system message."""
@@ -85,9 +89,17 @@ def generate(model, messages, tools=None, enable_thinking=False, max_new_tokens=
         reply = _stand_in(last, [t.__name__ for t in tools or []])
     else:
         seed, _seed = _seed, None
-        reply = str(js.llmSync(json.dumps({
-            "model": model, "messages": messages, "enable_thinking": enable_thinking, "max_tokens": max_new_tokens,
-            "temperature": temperature, "top_p": top_p, "top_k": top_k, "seed": seed})))
+        try:
+            reply = str(js.llmSync(json.dumps({
+                "model": model, "messages": messages, "enable_thinking": enable_thinking,
+                "max_tokens": max_new_tokens, "temperature": temperature, "top_p": top_p, "top_k": top_k,
+                "seed": seed})))
+        except Exception as error:
+            if js.checkStop():              # Stop while the model loaded or answered
+                raise KeyboardInterrupt("stopped") from None
+            raise ModelError(str(error).removeprefix("Error: ")) from None
+    if js.checkStop():                      # a reply that arrives after Stop is not acted on
+        raise KeyboardInterrupt("stopped")
     js.postMessage(json.dumps({"type": "decision", "observation": last, "reply": reply}))
     return reply
 
