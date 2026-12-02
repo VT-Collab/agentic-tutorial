@@ -8,6 +8,84 @@ let stopper = null;
 let template;          // Qwen3's chat template; some exports keep it in chat_template.jinja, not the tokenizer config
 let TopKTopP = null;
 
+// The weights come down in 64 MB pieces, each kept in the browser cache as it lands, so a dropped connection, a
+// retry or a re-run picks up where it stopped instead of starting the 1.5 GB file again.
+const CHUNK = 64 << 20;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function piece(url, a, b, onBytes) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r = await fetch(url, { headers: { Range: `bytes=${a}-${b}` } });
+      if (r.status === 200) { r.body?.cancel(); return null; }       // no ranges: let Transformers.js download it
+      if (r.status !== 206) throw new Error(`HTTP ${r.status} for ${url}`);
+      const total = Number(r.headers.get("content-range")?.split("/")[1]);
+      const want = Math.min(b, total - 1) - a + 1;
+      const reader = r.body.getReader(), parts = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        got += value.length;
+        onBytes(got, total);
+      }
+      if (got !== want) throw new Error("the connection dropped mid-file (partial)");
+      return { blob: new Blob(parts), total };
+    } catch (err) {
+      if (attempt >= 5) throw err;
+      await sleep(1000 * 2 ** attempt);
+    }
+  }
+}
+
+// Fetches url into the cache piece by piece; returns false if the server can't send pieces.
+async function prefetch(store, url, file) {
+  if ((await store.match(url)) || (await store.match(`${url}?parts`))) return true;
+  let total = Infinity;
+  for (let i = 0, start = 0; start < total; i++, start += CHUNK) {
+    const key = `${url}?part=${i}`;
+    const kept = await store.match(key);
+    if (kept) {
+      total = Number(kept.headers.get("x-total"));
+    } else {
+      const progress = (got, all) => postMessage({ type: "progress", p: { status: "progress", file, loaded: start + got, total: all } });
+      const p = await piece(url, start, start + CHUNK - 1, progress);
+      if (!p) return false;
+      total = p.total;
+      try {
+        await store.put(key, new Response(p.blob, { headers: { "x-total": String(total) } }));
+      } catch (err) {
+        throw new Error(`The browser couldn't keep the model's files (${err.message}). It needs ${Math.ceil(total / 1e9 * 10) / 10} GB free on disk.`);
+      }
+    }
+    postMessage({ type: "progress", p: { status: "progress", file, loaded: Math.min(start + CHUNK, total), total } });
+  }
+  await store.put(`${url}?parts`, new Response(String(Math.ceil(total / CHUNK)), { headers: { "x-total": String(total) } }));
+  return true;
+}
+
+// Transformers.js reads its files through this: whole files as before, or the pieces of one as a single file.
+function pieceCache(store) {
+  return {
+    async match(key) {
+      const whole = await store.match(key);
+      if (whole) return whole;
+      const index = await store.match(`${key}?parts`);
+      if (!index) return undefined;
+      const n = Number(await index.text()), total = index.headers.get("x-total");
+      const blobs = [];
+      for (let i = 0; i < n; i++) {
+        const r = await store.match(`${key}?part=${i}`);
+        if (!r) return undefined;
+        blobs.push(await r.blob());
+      }
+      return new Response(new Blob(blobs), { headers: { "content-length": total, "content-type": "application/octet-stream" } });
+    },
+    put: (key, response) => store.put(key, response),
+  };
+}
+
 // transformers' top_k then top_p filter (Transformers.js 4.3.2 defines TopPLogitsWarper but never applies it)
 function topKTopP(T) {
   return class extends T.LogitsProcessor {
@@ -47,6 +125,13 @@ self.onmessage = async ({ data: m }) => {
       T = T || (await import(/* @vite-ignore */ TRANSFORMERS));
       TopKTopP = topKTopP(T);
       const progress_callback = (p) => postMessage({ type: "progress", p });
+      let store = null;
+      try { store = await caches.open(T.env.cacheKey); } catch {}     // no Cache API (private windows): plain download
+      if (store) {
+        const file = `onnx/model${m.dtype === "fp32" ? "" : `_${m.dtype}`}.onnx`;
+        const url = `${T.env.remoteHost.replace(/\/$/, "")}/${m.repo}/resolve/${encodeURIComponent(m.revision)}/${file}`;
+        if (await prefetch(store, url, file)) Object.assign(T.env, { useCustomCache: true, customCache: pieceCache(store) });
+      }
       tok = await T.AutoTokenizer.from_pretrained(m.repo, { revision: m.revision, progress_callback });
       model = await T.AutoModelForCausalLM.from_pretrained(m.repo, { revision: m.revision, dtype: m.dtype, device: m.device, progress_callback });
       if (!tok.chat_template) {

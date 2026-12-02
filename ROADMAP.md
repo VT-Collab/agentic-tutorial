@@ -34,6 +34,31 @@ LLM_BASE_URL (OpenAI-compatible)
   gateway holds the API keys and rate-limits per session. Caddy terminates TLS.
 - Per-session skillbooks by default. A shared skillbook is opt-in and read-only to visitors.
 
+## Slack round (2026-12-01, evening)
+Simon (Firefox, macOS): "Error in input stream" while LittleLamb downloads; each re-run downloads 1.5 GB again.
+Likely cause: coi-serviceworker relayed the download, and Firefox can stop a worker mid-stream.
+- [x] coi-serviceworker: cross-origin CORS requests bypass the worker (they pass COEP as they are)
+- [x] tjs_worker: weights in 64 MB pieces with HTTP ranges, each cached as it lands; retries and re-runs resume
+- [x] models.js: "input stream" errors are retried
+- [x] Push-A sentence: "once you have programmed observe, T, and rho" (Dylan)
+- [x] Intro note under the model card: full-size text in an orange-edged box, not muted (Dylan: read as a footnote)
+- [x] Tests (LittleLamb CPU, fresh profiles): Chromium reload at 31% resumed at 471 MB, then the Step 6 loop ran
+      (14 decisions, coverage 0.92); Firefox 161 download + same episode (14, 0.92); Firefox restart: from cache, no download
+- [ ] Not done: loading a model from a local file (Simon asked)
+
+## Tutorial code = paper code (2026-12-01)
+Why they differed: the browser can't run torch/transformers, so the page used runtime.generate (async, awaited),
+plus page-only lines (sim.reset per episode cell, sim.keep_out, T re-bound) and a split runtime cell.
+- [x] runtime.py: stand-in torch and transformers modules (tokenizer/model/generate/decode/manual_seed) on the page's
+      model; synchronous model calls (worker blocks on a SharedArrayBuffer, page writes the reply; Stop via the buffer)
+- [x] Cells = the paper's code blocks verbatim (v14); page logic re-runs setup + model cells before an episode cell;
+      keep-out drawn when observe reports clearance; "rest of Step 4" folded cell after the second rotate_block
+- [x] Site-only cells (first decision, loops in later sections, Push-A) in the same synchronous style
+- [x] Download script = the cells as written (+ a reset line before each later episode); Step 1 text updated
+- [x] Checks: all 18 code blocks of v14 verbatim on the page (3 output listings shown live instead); cells run in
+      Python with a fake js (all sections); browser: bridge error path, Run all with the stand-in (no errors, 6
+      episodes), LittleLamb CPU through the bridge: 14 decisions, coverage 0.92 (paper GPU: 11, 0.98)
+
 ## Site round 3 (2026-12-01)
 - [x] Home: cards are the links (no Start/Open/GitHub lines); no "Run it on your machine"; no diagram image;
       top buttons = arXiv, Collab, TEA Lab

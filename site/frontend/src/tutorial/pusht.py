@@ -5,6 +5,7 @@ tutorial's last section.
 """
 
 import json
+import sys
 
 import numpy as np
 import pymunk
@@ -95,6 +96,8 @@ class PushTEnv:
 
     def render(self):
         """The current pose, drawn by the page (gym-pusht returns an image here)."""
+        if js.checkStop():                 # the page's Stop button, between control steps
+            raise KeyboardInterrupt("stopped")
         snap = {
             "polys": [[list(v) for v in s.get_vertices()] for s in self.block.shapes],
             "agent": [round(float(v), 2) for v in self.agent.position],
@@ -103,10 +106,21 @@ class PushTEnv:
             "goal": [float(v) for v in self.goal_pose],
             "action": None if self._last_action is None else [round(float(v), 1) for v in self._last_action],
             "coverage": round(float(self._get_coverage()), 3),
-            "keep_out": None if self.keep_out is None else [float(v) for v in self.keep_out],
+            "keep_out": self._keep_out(),
         }
         js.postMessage(json.dumps({"type": "frame", **snap}))
         return snap
+
+    def _keep_out(self):
+        """The region to draw: sim.keep_out if set, else the paper's KEEP_OUT and RADIUS while observe reports
+        the clearance from them (Section 5)."""
+        if self.keep_out is not None:
+            return [float(v) for v in self.keep_out]
+        main = sys.modules["__main__"].__dict__
+        code = getattr(main.get("observe"), "__code__", None)
+        if "KEEP_OUT" in main and "RADIUS" in main and code is not None and "clearance" in code.co_names:
+            return [float(main["KEEP_OUT"][0]), float(main["KEEP_OUT"][1]), float(main["RADIUS"])]
+        return None
 
     def get_obs(self):
         return np.concatenate([np.array(self.agent.position), np.array(self.block.position),

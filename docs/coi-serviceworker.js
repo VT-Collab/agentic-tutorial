@@ -26,6 +26,11 @@ if (typeof window === 'undefined') {
         if (r.cache === "only-if-cached" && r.mode !== "same-origin") {
             return;
         }
+        // (this site) CORS responses already satisfy COEP; passing them by keeps large downloads out of the
+        // worker, which Firefox can stop mid-stream ("Error in input stream")
+        if (r.mode === "cors" && new URL(r.url).origin !== self.location.origin) {
+            return;
+        }
 
         const request = (coepCredentialless && r.mode === "no-cors")
             ? new Request(r, {

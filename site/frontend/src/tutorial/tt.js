@@ -133,6 +133,9 @@ function startWorker() {
   worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
   ready = new Promise((resolve, reject) => {
     const fail = (error) => { setPy("Python failed to load"); worker = null; reject(new Error(`Python failed to load: ${error}`)); };
+    if (!self.crossOriginIsolated) {     // coi-serviceworker reloads the page once to get here
+      return fail("reload the page (it needs cross-origin isolation for shared memory)");
+    }
     worker.onerror = (e) => fail(e.message || "the worker crashed");
     worker.onmessage = (e) => {
       const m = JSON.parse(e.data);
@@ -140,8 +143,22 @@ function startWorker() {
       else if (m.type === "failed") fail(m.error);
       else handle(m);
     };
+    shared = new SharedArrayBuffer(16 + REPLY_BYTES);
+    ctrl = new Int32Array(shared, 0, 4);
+    worker.postMessage({ type: "init", files: { "pusht.py": pushtSrc, "runtime.py": runtimeSrc }, shared });
+    worker.postMessage({ type: "model", model: $("model").value });
   });
-  worker.postMessage({ type: "init", files: { "pusht.py": pushtSrc, "runtime.py": runtimeSrc } });
+}
+
+// The model's reply, written where the waiting Python worker reads it (see worker.js)
+const REPLY_BYTES = 1 << 20;
+let shared = null, ctrl = null;
+function reply(text, error) {
+  const data = new TextEncoder().encode(error ?? text ?? "").slice(0, REPLY_BYTES);
+  new Uint8Array(shared, 16).set(data);
+  Atomics.store(ctrl, 1, data.length);
+  Atomics.store(ctrl, 0, error != null ? 2 : 1);
+  Atomics.notify(ctrl, 0);
 }
 
 const setPy = (text) => { $("pystatus").textContent = text; };
@@ -152,7 +169,7 @@ async function handle(m) {
     case "stdout": if (currentOut) { currentOut.hidden = false; currentOut.textContent += m.text + "\n"; } break;
     case "frame": replay = null; live.push(m); $("t").textContent = ++steps; break;
     case "decision": decision(m.observation, m.reply); break;
-    case "episode": addEpisode(m.name, m.frames); break;
+    case "episode": addEpisode(partOf(currentCell) || m.name, m.frames); break;
     case "llm": {
       let text = null, error = null;
       try {
@@ -164,7 +181,7 @@ async function handle(m) {
         error = String(err.message || err);
       }
       setPy("running…");
-      worker.postMessage({ type: "llm_reply", id: m.id, text, error });
+      reply(text, error);
       break;
     }
     case "done": {
@@ -206,7 +223,7 @@ function runPython(code, out, { quiet = false } = {}) {
   return queue;
 }
 
-$("stop").onclick = () => { if (batch) batch.cancelled = true; worker?.postMessage({ type: "stop" }); models.stop(); };
+$("stop").onclick = () => { if (batch) batch.cancelled = true; if (ctrl) Atomics.store(ctrl, 2, 1); models.stop(); };
 
 // --- cells -------------------------------------------------------------------------------
 // Running a cell first runs the cells it needs that haven't run yet: the unrun cells above it in its own scope,
@@ -264,12 +281,14 @@ for (const el of document.querySelectorAll(".cell")) {
     original = "# The paper's code as printed above, run again: a new simulator and the harness of Steps 2 to 5.\n\n"
       + el.dataset.restore.split(/\s+/).map((id) => byId[id]).join("\n\n");
   }
-  if (el.dataset.id) byId[el.dataset.id] = original;
+  // a cell that ends in an episode (Code 10) gives the "run again" cells only its definitions
+  if (el.dataset.id) byId[el.dataset.id] = el.dataset.defsUntil ? original.split(el.dataset.defsUntil)[0].trimEnd() : original;
   el.innerHTML = '<div class="bar"><button class="run" title="Run (Shift+Enter)">Run</button><span class="state"></span>'
     + (restore ? "" : '<button class="reset" title="Back to the original code">reset</button>')
     + '<button class="copy" title="Copy the code">Copy</button></div>'
     + '<div class="editor"></div><pre class="out" hidden></pre>';
   const cell = { el, original, scope, ran: false, chosen: false, optional: el.classList.contains("optional"),
+    episode: el.classList.contains("episode"), setup: el.classList.contains("setup"),
     local: el.classList.contains("local") };
   cell.key = `tt:v1:${cells.length}:${hash(original)}`;
   cell.view = new EditorView({
@@ -445,7 +464,7 @@ $("download").onclick = () => {
   const title = (c) => [...c.el.closest("section").querySelector("h2").childNodes]
     .filter((n) => n.nodeName !== "BUTTON").map((n) => n.textContent).join("").replace(/\s+/g, " ").trim();
   const parts = cells.filter((c) => !c.optional && !c.el.closest("#diy"))
-    .map((c) => ({ section: title(c), code: c.view.state.doc.toString() }));
+    .map((c) => ({ section: title(c), code: c.view.state.doc.toString(), episode: c.episode }));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([buildScript(parts)], { type: "text/x-python" }));
   a.download = "agentic_policy_tutorial.py";
@@ -455,6 +474,11 @@ $("download").onclick = () => {
 
 async function run(cell) {
   if (cell.optional) cell.chosen = true;
+  if (cell.episode) {            // a new episode: a fresh simulator and the model's seed, as in a fresh script
+    for (const c of cells) {
+      if (c.el.dataset.id === "sim" || c.el.dataset.id === "model" || (c.setup && c.scope === cell.scope)) c.ran = false;
+    }
+  }
   if (cell.scope !== lastScope) {      // another section ran since: this one's cells run again
     for (const c of cells) if (c.scope === cell.scope) c.ran = false;
   }
@@ -472,7 +496,16 @@ async function run(cell) {
   return runOne(cell);
 }
 
+let currentCell = null;
+// the most specific part of the page (step or subsection) that holds a cell: replays are named after it
+function partOf(cell) {
+  let best = null;
+  for (const t of toc) if (t.cells.includes(cell)) best = t;
+  return best?.li.textContent;
+}
+
 async function runOne(cell) {
+  currentCell = cell;
   const out = cell.el.querySelector(".out");
   const state = cell.el.querySelector(".state");
   out.hidden = true;
@@ -510,15 +543,9 @@ function modelLoaded(name) {
   $("load").hidden = true;
 }
 
-// The setup cell's MODEL line follows the menu, and so does the running Python
+// The menu picks the model that the paper's code talks to; its MODEL line stays as printed
 function setModel(name) {
-  const value = name === STAND_IN ? "STAND_IN" : JSON.stringify(name);
-  const setup = cells.find((c) => /^MODEL\s*=/m.test(c.view.state.doc.toString()));
-  if (setup) {
-    const doc = setup.view.state.doc.toString();
-    setCode(setup, doc.replace(/^MODEL(\s*)=\s*\S+/m, `MODEL$1= ${value}`), { persist: false });
-  }
-  if (worker && setup?.ran) runPython(`MODEL = ${value}`, null, { quiet: true });
+  worker?.postMessage({ type: "model", model: name });
 }
 
 function showModel() {

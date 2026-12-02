@@ -324,12 +324,12 @@ export async function chat(req, onProgress) {
 
 export const stop = () => Object.values(engines).forEach((e) => e.stop());
 
-const retryable = (err) => /NS_ERROR_NET|NetworkError|Failed to fetch|network|stalled|partial|ERR_|aborted|terminated|load failed/i
+const retryable = (err) => /NS_ERROR_NET|NetworkError|Failed to fetch|network|stalled|partial|ERR_|aborted|terminated|load failed|input stream/i
   .test(String(err?.message || err));
 
 function describe(err) {
   const s = String(err?.message || err);
   if (/PARTIAL_TRANSFER|partial/i.test(s)) return "the connection dropped mid-file";
-  if (/NS_ERROR_NET|NetworkError|Failed to fetch|ERR_/i.test(s)) return "a network error";
+  if (/NS_ERROR_NET|NetworkError|Failed to fetch|ERR_|input stream/i.test(s)) return "a network error";
   return s.replace(/^\[Exception\.\.\.\s*"?/, "").slice(0, 160);
 }

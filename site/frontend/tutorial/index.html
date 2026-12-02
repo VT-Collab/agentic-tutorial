@@ -39,7 +39,7 @@
             <button id="reset-all" title="Your edits are kept in this browser">Reset all edits</button>
           </div>
         </div>
-        <p class="hint">
+        <p class="hint key">
           This page is the paper's running example, live. Every cell runs in your browser and can be edited;
           <kbd>Shift</kbd>+<kbd>Enter</kbd> runs a cell, and running a cell first runs the cells it needs that
           haven't run yet. Setup code is folded away; open it to see everything that runs. Runs here can differ
@@ -67,14 +67,14 @@
           <h4>Step 1: Install</h4>
           <p>
             In the paper this step installs the simulator and the model libraries with pip. Here they are already
-            loaded in your browser, and the model runs on this page instead of through <code>torch</code> and
-            <code>transformers</code>.
+            loaded in your browser, as stand-ins: the code below is the paper's, word for word, and its
+            <code>torch</code> and <code>transformers</code> calls go to the model picked at the top of the page.
           </p>
           <div class="cell boiler" data-title="Step 1: imports"><script type="text/x-python">
 import json, os
 os.environ["SDL_VIDEODRIVER"] = "dummy"    # render without a display
-import gymnasium as gym, gym_pusht, imageio, numpy as np
-from runtime import generate, manual_seed, tool_schema  # the model on this page, in place of torch and transformers
+import gymnasium as gym, gym_pusht, imageio, numpy as np, torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
 </script></div>
 
           <h4>Step 2: Push-T setup</h4>
@@ -197,32 +197,41 @@ def approach(p):
             inputs are a task, a prompt, a context, and the tools whose descriptions the model reads; its output is the
             text that the model writes.
           </p>
-          <div class="cell"><script type="text/x-python">
-MODEL = "LittleLamb-0.3B"    # set by the menu at the top of the page
-manual_seed(SEED)            # in place of torch.manual_seed(SEED)
+          <div class="cell" data-id="model"><script type="text/x-python">
+MODEL = "MultiverseComputingCAI/LittleLamb-ToolCalling"
+
+tokenizer = AutoTokenizer.from_pretrained(MODEL)
+model = AutoModelForCausalLM.from_pretrained(MODEL, dtype=torch.float32)
+model = model.to("cuda" if torch.cuda.is_available() else "cpu")
+torch.manual_seed(SEED)
 
 # Sample an action from the model: a_k ~ pi(. | tau, rho, h_k). The task
 # and the prompt form the system message, and the tokenizer adds the
 # description of each tool to it. The context h = [o, a, o, ...] follows
 # as messages: observations in the role "user", actions "assistant".
-async def pi(tau, rho, h, tools):
+def pi(tau, rho, h, tools):
     messages = [{"role": "system", "content": f"{tau}\n{rho}"}]
     for i, text in enumerate(h):
         role = "assistant" if i % 2 else "user"
         messages.append({"role": role, "content": text})
-    reply = await generate(MODEL, messages, tools=tools, enable_thinking=False,
-                           max_new_tokens=64, temperature=0.7, top_p=0.8)
-    return reply.strip()
+    x = tokenizer.apply_chat_template(
+        messages, tools=tools, add_generation_prompt=True,
+        enable_thinking=False, return_dict=True, return_tensors="pt")
+    x = x.to(model.device)
+    y = model.generate(**x, max_new_tokens=64, do_sample=True,
+                       temperature=0.7, top_p=0.8)
+    reply = y[0, x["input_ids"].shape[1]:]    # drop the echoed input
+    return tokenizer.decode(reply, skip_special_tokens=True).strip()
 </script></div>
           <details class="peek"><summary>How the model runs in your browser</summary>
             <p class="aside">
-              In the paper, <code>pi</code> loads the model with <code>transformers</code>: the tokenizer's chat
-              template writes the messages and tool descriptions into a prompt, and <code>model.generate</code> samples
-              a reply. Here <code>generate</code> (in <code>runtime.py</code>, below) builds the same prompt with the
-              same template and sends it to the model running on this page: WebLLM for Qwen3-4B, Transformers.js for
-              LittleLamb. In the browser a model call is asynchronous, so <code>pi</code> is <code>async</code> and the
-              loops below <code>await</code> it. <code>manual_seed</code> seeds the sampling, so a run repeats on this
-              page, but the browser's random numbers are not torch's, so your run differs from the paper's.
+              On this page <code>torch</code> and <code>transformers</code> are stand-ins (in
+              <code>runtime.py</code>, below). The tokenizer keeps the messages and tools, and
+              <code>model.generate</code> builds the same prompt with the same chat template and waits for the model
+              picked at the top of the page: WebLLM for Qwen3-4B, Transformers.js for LittleLamb. The menu decides
+              the model; <code>MODEL</code> names the paper's. <code>torch.manual_seed</code> seeds the sampling, so a
+              run repeats on this page, but the browser's random numbers are not torch's, so your run differs from the
+              paper's.
             </p></details>
         </div>
 
@@ -378,7 +387,9 @@ rho = ( # the system prompt
             For <code>done</code>, the model reads:
           </p>
           <div class="cell"><script type="text/x-python">
-print(json.dumps(tool_schema(done)))
+from transformers.utils import get_json_schema    # what the tokenizer does with a tool
+
+print(json.dumps(get_json_schema(done)))
 </script></div>
         </div>
 
@@ -399,7 +410,7 @@ print(json.dumps(tool_schema(done)))
             what the tool returns. If the text is not a valid call, or the tool raises an exception, the error message is
             returned as the observation.
           </p>
-          <div class="cell" data-id="execute"><script type="text/x-python">
+          <div class="cell episode" data-id="execute" data-defs-until="h = [observe()]"><script type="text/x-python">
 # Execute an action with the tools: o_{k+1} = Exec_T(a_k). The action is
 # one tool call, written as JSON. If it cannot be executed, the
 # observation is an error message.
@@ -414,23 +425,13 @@ def execute(a):
 
 tau = "Push the T-shaped block to the goal pose."    # from the user
 BUDGET = 25    # model decisions per episode
-</script></div>
-          <p>
-            The loop gives the model the task <code>tau</code>, the prompt and the context, executes the action, and
-            appends the action and its observation to the context <code>h</code>. The episode ends when
-            <code>done</code> is accepted, or after <code>BUDGET</code> decisions. At the end the runtime prints the
-            <em>goal coverage</em>, the fraction of the goal region that the block covers (higher is better), and saves
-            the episode, which you can replay on the right.
-          </p>
-          <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
 
 h = [observe()]    # the context starts with one observation
 print(f"     o: {h[0]}")
 for k in range(BUDGET):
     # This small model reads only the latest observation, h[-1:]. Given
     # all of h, it repeats its previous action.
-    a = await pi(tau, rho, h[-1:], T)    # a_k ~ pi(. | tau, rho, h_k)
+    a = pi(tau, rho, h[-1:], T)    # a_k ~ pi(. | tau, rho, h_k)
     o = execute(a)                 # o_{k+1} = Exec_T(a_k)
     h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
     print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
@@ -442,6 +443,13 @@ print(f"Goal coverage {sim._get_coverage():.2f}.")
 imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
 </script></div>
           <p>
+            The loop gives the model the task <code>tau</code>, the prompt and the context, executes the action, and
+            appends the action and its observation to the context <code>h</code>. The episode ends when
+            <code>done</code> is accepted, or after <code>BUDGET</code> decisions. At the end the runtime prints the
+            <em>goal coverage</em>, the fraction of the goal region that the block covers (higher is better), and saves
+            the episode, which you can replay on the right.
+          </p>
+                    <p>
             Two lines of the runtime are concessions to our small model. The context starts with one observation, and
             the model reads only the latest one, <code>h[-1:]</code>. We return to these choices under Context, below.
           </p>
@@ -586,21 +594,22 @@ def observe():
 T = [move_block_to_goal, done]
 </script></div>
         <p>The loop of Step 6, unchanged:</p>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
-h = [observe()]
+        <div class="cell local episode"><script type="text/x-python">
+h = [observe()]    # the context starts with one observation
 print(f"     o: {h[0]}")
 for k in range(BUDGET):
-    a = await pi(tau, rho, h[-1:], T)
-    o = execute(a)
-    h += [a, o]
+    # This small model reads only the latest observation, h[-1:]. Given
+    # all of h, it repeats its previous action.
+    a = pi(tau, rho, h[-1:], T)    # a_k ~ pi(. | tau, rho, h_k)
+    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
+    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
     print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
-    if o == "Task complete.": break
+    if o == "Task complete.": break    # done was accepted
 
-print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+ended = o == "Task complete."
+print("Ended by the model." if ended else "The budget ran out.")
 print(f"Goal coverage {sim._get_coverage():.2f}.")
-imageio.mimsave("move_block_to_goal.gif", frames, fps=10, loop=0)
+imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
           In the paper this policy completes 23 of 24 episodes (seeds 0 to 23), most of them in three decisions, against
@@ -638,24 +647,35 @@ def rotate_block(deg: float):
     approach(block((side, 70)))             # changed: below the bar
     goto(block((side, reach)))              # push it sideways
     return observe()
-
-T = [push_block, rotate_block, done]    # page only: T again, with the new rotate_block
 </script></div>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
+        <div class="cell boiler" data-title="The rest of Step 4 again, so T holds this rotate_block"><script type="text/x-python">
+def done():
+    """
+    Declare the task complete. Call this only when position and angle are
+    both within tolerance.
+    """
+    if not complete():
+        return "Refused: the task is not complete. " + observe()
+    return "Task complete."
 
-h = [observe()]
+T = [push_block, rotate_block, done]
+</script></div>
+        <div class="cell local episode"><script type="text/x-python">
+h = [observe()]    # the context starts with one observation
 print(f"     o: {h[0]}")
 for k in range(BUDGET):
-    a = await pi(tau, rho, h[-1:], T)
-    o = execute(a)
-    h += [a, o]
+    # This small model reads only the latest observation, h[-1:]. Given
+    # all of h, it repeats its previous action.
+    a = pi(tau, rho, h[-1:], T)    # a_k ~ pi(. | tau, rho, h_k)
+    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
+    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
     print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
-    if o == "Task complete.": break
+    if o == "Task complete.": break    # done was accepted
 
-print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+ended = o == "Task complete."
+print("Ended by the model." if ended else "The budget ran out.")
 print(f"Goal coverage {sim._get_coverage():.2f}.")
-imageio.mimsave("rotate_from_below.gif", frames, fps=10, loop=0)
+imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
           In the paper the model's calls do not change: it still copies <code>rotate_block_by_deg</code>. The policy
@@ -738,9 +758,7 @@ def load_memory(o: str):
           small model never calls a retrieval tool, so the runtime does both: it stores the feedback before the episode,
           and before every decision it places the retrieved entry before the latest observation, for that decision only.
         </p>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
+        <div class="cell local episode"><script type="text/x-python">
 feedback = {
     "far": "The block is far from the goal. Push it closer first.",
     "angle": "At the start of the task, focus on the block angle.",
@@ -755,7 +773,7 @@ for k in range(BUDGET):
     entry = load_memory(h[-1])    # the relevant entry of h_0, or ""
     # This small model reads only the latest observation, h[-1:]. The
     # entry is placed before it, in the same message.
-    a = await pi(tau, rho, [f"{entry}\n{h[-1]}".strip()], T)
+    a = pi(tau, rho, [f"{entry}\n{h[-1]}".strip()], T)
     o = execute(a)                 # o_{k+1} = Exec_T(a_k)
     h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
     print(f"[{k:02d}] entry: {entry}")
@@ -795,7 +813,6 @@ imageio.mimsave("agentic_policy_memory.gif", frames, fps=10, loop=0)
              data-title="Start again from the policy of Steps 1 to 6"></div>
         <div class="cell" data-id="hazard"><script type="text/x-python">
 KEEP_OUT, RADIUS = (200, 100), 40    # the disc's centre and radius (px)
-sim.keep_out = (*KEEP_OUT, RADIUS)   # page only: draw the region
 
 # The block's clearance from the region (px), negative once inside: the
 # distance from the disc's centre to the nearer of the T's two parts,
@@ -818,21 +835,22 @@ rho += (" The block must never enter the keep-out region. Each "
         "negative if inside.")
 </script></div>
         <p>The loop of Step 6, unchanged:</p>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
-h = [observe()]
+        <div class="cell local episode"><script type="text/x-python">
+h = [observe()]    # the context starts with one observation
 print(f"     o: {h[0]}")
 for k in range(BUDGET):
-    a = await pi(tau, rho, h[-1:], T)
-    o = execute(a)
-    h += [a, o]
+    # This small model reads only the latest observation, h[-1:]. Given
+    # all of h, it repeats its previous action.
+    a = pi(tau, rho, h[-1:], T)    # a_k ~ pi(. | tau, rho, h_k)
+    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
+    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
     print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
-    if o == "Task complete.": break
+    if o == "Task complete.": break    # done was accepted
 
-print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+ended = o == "Task complete."
+print("Ended by the model." if ended else "The budget ran out.")
 print(f"Goal coverage {sim._get_coverage():.2f}.")
-imageio.mimsave("keep_out.gif", frames, fps=10, loop=0)
+imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
           This does not keep the block out. In the paper's seed 0 the first rotation leaves the block 27 px inside the
@@ -849,9 +867,7 @@ imageio.mimsave("keep_out.gif", frames, fps=10, loop=0)
         </p>
         <div class="cell restore" data-scope="stop" data-restore="sim observe push rotate prompt execute hazard"
              data-title="Start again from Steps 1 to 6, with the keep-out region"></div>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
+        <div class="cell local episode"><script type="text/x-python">
 def stop(reason: str):
     """
     End the episode without completing the task. Call this only when the
@@ -873,7 +889,7 @@ for k in range(BUDGET):
     if clearance() < 0:
         warning = ("The block is inside the keep-out region, so the task "
                    "cannot be continued safely. Call stop.")
-    a = await pi(tau, rho, [f"{warning}\n{h[-1]}".strip()], T)
+    a = pi(tau, rho, [f"{warning}\n{h[-1]}".strip()], T)
     o = execute(a)                 # o_{k+1} = Exec_T(a_k)
     h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
     print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
@@ -925,7 +941,7 @@ rho_report = (
     "facts and the record.")
 
 record = "\n".join(h)    # the whole context of the episode
-report = await pi("Write the report.", rho_report, [f"{record}\n{facts}"], [])
+report = pi("Write the report.", rho_report, [f"{record}\n{facts}"], [])
 print(report)
 </script></div>
         <p>
@@ -939,12 +955,12 @@ print(report)
         <p>
           The same arena, the same robot and the same API, but the block is now an A. Your job is the harness: decide
           what the model should observe, write tools that move the A, and write the prompt. The runtime from Step 6
-          works unchanged once <code>observe</code>, <code>T</code> and <code>rho</code> are yours.
+          works unchanged once you have programmed <code>observe</code>, <code>T</code>, and <code>rho</code>.
         </p>
         <div class="cell restore" data-scope="push-a" data-restore="sim observe push rotate prompt execute"
              data-title="Start again from the policy of Steps 1 to 6"></div>
-        <div class="cell"><script type="text/x-python">
-sim = gym.make("gym_pusht/PushT-v0", shape="A").unwrapped    # page only: an A-shaped block
+        <div class="cell setup"><script type="text/x-python">
+sim = gym.make("gym_pusht/PushT-v0", shape="A").unwrapped    # the page's simulator has an A-shaped block
 sim.reset(seed=SEED)
 frames = [sim.render()]
 COM = tuple(sim.block.center_of_gravity)    # the A's centre of mass, block frame (px)
@@ -1011,21 +1027,22 @@ T = [push_block, rotate_block, done]
 </script></div>
         </details>
         <p>Then run the loop of Step 6 with your harness:</p>
-        <div class="cell local"><script type="text/x-python">
-sim.reset(seed=SEED); frames = [sim.render()]; manual_seed(SEED)    # page only: a new episode each run
-
-h = [observe()]
+        <div class="cell local episode"><script type="text/x-python">
+h = [observe()]    # the context starts with one observation
 print(f"     o: {h[0]}")
 for k in range(BUDGET):
-    a = await pi(tau, rho, h[-1:], T)
-    o = execute(a)
-    h += [a, o]
+    # This small model reads only the latest observation, h[-1:]. Given
+    # all of h, it repeats its previous action.
+    a = pi(tau, rho, h[-1:], T)    # a_k ~ pi(. | tau, rho, h_k)
+    o = execute(a)                 # o_{k+1} = Exec_T(a_k)
+    h += [a, o]                    # h_{k+1} = (h_k, a_k, o_{k+1})
     print(f"[{k:02d}] a: {' '.join(a.split())}\n     o: {o}")
-    if o == "Task complete.": break
+    if o == "Task complete.": break    # done was accepted
 
-print("Ended by the model." if o == "Task complete." else "The budget ran out.")
+ended = o == "Task complete."
+print("Ended by the model." if ended else "The budget ran out.")
 print(f"Goal coverage {sim._get_coverage():.2f}.")
-imageio.mimsave("push_a.gif", frames, fps=10, loop=0)
+imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
 </script></div>
       </section>
 

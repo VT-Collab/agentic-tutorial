@@ -1,14 +1,14 @@
-"""Browser plumbing for the tutorial: what the paper's code gets from pip, transformers and imageio.
+"""Browser plumbing for the tutorial: what the paper's code gets from pip, so its code runs here unchanged.
 
-- generate(): send a conversation (and optional tools) to the model running on this page.
-- manual_seed(): torch.manual_seed's place: the model's sampling restarts from a seed.
+- torch and transformers: stand-ins for the calls the paper makes (the tokenizer's chat template, the model's
+  generate and decode, torch.manual_seed). They send the conversation to the model picked in the page's menu.
+- generate(): one call to that model; it waits for the reply, like model.generate does.
 - tool_schema(): what the tokenizer does with a tool, turning its signature and docstring into JSON.
 - show_episode(): the page's stand-in for writing a GIF.
 - STAND_IN: a few if-statements that answer like a model, for browsers that can't run one.
 - gymnasium, gym_pusht and imageio: as much of them as the paper's code uses.
 """
 
-import asyncio
 import inspect
 import json
 import re
@@ -67,11 +67,11 @@ def manual_seed(n):
     _seed = int(n)
 
 
-async def generate(model, messages, tools=None, enable_thinking=False, max_new_tokens=64, temperature=0.7,
-                   top_p=0.8, top_k=20):
+def generate(model, messages, tools=None, enable_thinking=False, max_new_tokens=64, temperature=0.7,
+             top_p=0.8, top_k=20):
     """One model call. Tools are Python functions; their descriptions join the system message."""
     global _seed
-    if js.stopRequested:
+    if js.checkStop():
         raise KeyboardInterrupt("stopped")
     if tools:
         messages = [dict(m) for m in messages]
@@ -82,11 +82,10 @@ async def generate(model, messages, tools=None, enable_thinking=False, max_new_t
             messages.insert(0, {"role": "system", "content": render_tools("", schemas)})
     last = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     if model == STAND_IN:
-        await asyncio.sleep(0.05)
         reply = _stand_in(last, [t.__name__ for t in tools or []])
     else:
         seed, _seed = _seed, None
-        reply = str(await js.llm(json.dumps({
+        reply = str(js.llmSync(json.dumps({
             "model": model, "messages": messages, "enable_thinking": enable_thinking, "max_tokens": max_new_tokens,
             "temperature": temperature, "top_p": top_p, "top_k": top_k, "seed": seed})))
     js.postMessage(json.dumps({"type": "decision", "observation": last, "reply": reply}))
@@ -97,6 +96,60 @@ def show_episode(name, frames):
     """Keep an episode on the page under name, to replay it next to the others."""
     js.postMessage(json.dumps({"type": "episode", "name": name, "frames": frames}))
 
+
+# torch and transformers, as far as the paper's code uses them. The tokenizer keeps the conversation instead of
+# token ids, and the model's output is the reply text; the paper's slicing and decode() give that text back.
+class _Prompt:
+    def __init__(self, messages, tools, enable_thinking):
+        self.messages, self.tools, self.enable_thinking = messages, tools, enable_thinking
+        self.shape = (1, 0)
+
+
+class _Encoding(dict):
+    def to(self, device):
+        return self
+
+
+class _Reply:
+    def __init__(self, text):
+        self.text = text
+
+    def __getitem__(self, index):          # y[0, n:]: the new tokens, here the whole reply
+        return self
+
+
+class _Tokenizer:
+    def apply_chat_template(self, messages, tools=None, add_generation_prompt=True, enable_thinking=True, **kwargs):
+        return _Encoding(input_ids=_Prompt(messages, tools, enable_thinking))
+
+    def decode(self, tokens, skip_special_tokens=False):
+        return tokens.text
+
+
+class _Model:
+    device = "cpu"
+
+    def to(self, device):
+        self.device = device
+        return self
+
+    def generate(self, input_ids, max_new_tokens=64, do_sample=True, temperature=0.7, top_p=0.8, top_k=20, **kwargs):
+        p = input_ids
+        return _Reply(generate(str(js.currentModel), p.messages, tools=p.tools, enable_thinking=p.enable_thinking,
+                               max_new_tokens=max_new_tokens, temperature=temperature if do_sample else 0.0,
+                               top_p=top_p, top_k=top_k))
+
+
+torch = types.ModuleType("torch")
+torch.float32, torch.float16, torch.bfloat16 = "float32", "float16", "bfloat16"
+torch.manual_seed = manual_seed
+torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+transformers = types.ModuleType("transformers")
+transformers.AutoTokenizer = types.SimpleNamespace(from_pretrained=lambda name, **kwargs: _Tokenizer())
+transformers.AutoModelForCausalLM = types.SimpleNamespace(from_pretrained=lambda name, **kwargs: _Model())
+transformers.utils = types.ModuleType("transformers.utils")
+transformers.utils.get_json_schema = tool_schema
+sys.modules.update({"torch": torch, "transformers": transformers, "transformers.utils": transformers.utils})
 
 # gym.make("gym_pusht/PushT-v0") and imageio.mimsave(name, frames, ...), as the paper calls them
 gymnasium = types.ModuleType("gymnasium")
