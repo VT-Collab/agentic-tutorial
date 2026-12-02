@@ -602,6 +602,11 @@ addEventListener("storage", (e) => {
   try { setCode(cell, code); } finally { syncing = false; }
 });
 
+// Leaving or reloading while a cell runs loses the run, its output and the replays: ask first (only then).
+addEventListener("beforeunload", (e) => {
+  if (document.querySelector(".cell.running") || $("run-all").disabled) { e.preventDefault(); e.returnValue = ""; }
+});
+
 // --- run all / run section ------------------------------------------------------------------
 // Runs cells in order (each with what it needs), stopping at the first error or at Stop. Run all skips
 // "Your turn", which only runs from its own button or cells.
