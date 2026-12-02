@@ -33,6 +33,13 @@
       <ol id="toc-list"></ol>
     </nav>
     <article id="notebook">
+      <noscript>
+        <p class="hint key">
+          This page needs JavaScript: it runs the code cells, shows their code and draws the math in your browser.
+          Without it, the <a href="https://github.com/VT-Collab/agentic-tutorial/tree/main/code">Python package on GitHub</a>
+          runs the paper's Push-T example on your own computer.
+        </p>
+      </noscript>
       <header>
         <h1>Agentic Policies: A Tutorial</h1>
         <p class="lede">
@@ -56,7 +63,6 @@
           <div class="row tools">
             <button id="download" title="All sections except Your turn, as one script for the paper's packages">Download script</button>
             <button id="reset-all" title="Your edits are kept in this browser">Reset all edits</button>
-            <span id="save-note" role="status" hidden>Edits can't be saved in this browser: they will be gone after a reload.</span>
             <span id="save-note" role="status" hidden>Edits can't be saved in this browser: they will be gone after a reload.</span>
           </div>
           <details id="own-copy">
@@ -1115,7 +1121,8 @@ imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
       </div>
       <div id="runbar">
         <span id="pystatus">Python not loaded</span>
-        <button id="stop" hidden>Stop</button>
+        <button id="panel-toggle" type="button" aria-controls="panel">Hide arena</button>
+        <button id="stop" title="Stop the run (Esc)" hidden>Stop</button>
       </div>
       <div id="episodes-head" hidden>Replay <span id="episodes"></span></div>
       <ol id="log"></ol>

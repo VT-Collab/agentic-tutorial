@@ -607,6 +607,30 @@ addEventListener("beforeunload", (e) => {
   if (document.querySelector(".cell.running") || $("run-all").disabled) { e.preventDefault(); e.returnValue = ""; }
 });
 
+// Esc stops a run, also from inside an editor (when the editor has no use for it: a menu or a selection to close).
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !e.defaultPrevented && !$("stop").hidden) $("stop").click();
+});
+
+// Below 1000 px the arena panel is pinned to the bottom of the screen. The reader can fold it to one line (the status
+// and Stop); on a short screen it starts folded, and opens when a run starts (unless the reader chose). Scrolling to a
+// cell leaves it clear of the panel.
+let panelChosen = false;
+function foldPanel(on) {
+  $("panel").classList.toggle("folded", on);
+  $("panel-toggle").textContent = on ? "Show arena" : "Hide arena";
+  $("panel-toggle").setAttribute("aria-expanded", String(!on));
+}
+$("panel-toggle").onclick = () => { panelChosen = true; foldPanel(!$("panel").classList.contains("folded")); };
+foldPanel(matchMedia("(max-width: 1000px) and (max-height: 560px)").matches);
+new MutationObserver(() => {
+  if (!$("stop").hidden && !panelChosen && $("panel").classList.contains("folded")) foldPanel(false);
+}).observe($("stop"), { attributes: true, attributeFilter: ["hidden"] });
+new ResizeObserver(() => {
+  const pinned = getComputedStyle($("panel")).position === "sticky";
+  document.documentElement.style.scrollPaddingBottom = pinned ? `${$("panel").offsetHeight}px` : "";
+}).observe($("panel"));
+
 // --- run all / run section ------------------------------------------------------------------
 // Runs cells in order (each with what it needs), stopping at the first error or at Stop. Run all skips
 // "Your turn", which only runs from its own button or cells.
