@@ -59,6 +59,9 @@ h1 { font-size: 64px; line-height: 1.05; margin: 0 0 18px; letter-spacing: -0.01
 /* footer */
 footer { margin-top: 72px; border-top: 1px solid var(--line); padding: 28px 0 40px; background: var(--panel); }
 footer .wrap { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+.logo { display: inline-block; line-height: 0; border-radius: 6px; transition: transform .15s; }
+.logo:hover { transform: translateY(-2px); }
+.logo:hover img { outline: 2px solid var(--accent); }
 footer img { height: 44px; width: auto; background: #e6edf3; padding: 4px 8px; border-radius: 6px; box-sizing: content-box; }   /* the logos are drawn for light backgrounds */
 footer p { margin: 0; color: var(--muted); font-size: 15px; }
 
