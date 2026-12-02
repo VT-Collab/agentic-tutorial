@@ -289,15 +289,36 @@ const cells = [];
 const byId = {};
 
 // Edits are kept in this browser (localStorage), per cell; a cell whose original text changes starts over.
+// A cell's key is its original text (hashed) and which copy of that text it is, not its position: a cell added to
+// the page above it must not lose the reader's edit. Keys of the first version held the position too
+// (tt:v1:<index>:<hash>): such an edit is found by its hash, in page order, and moved to the new key on the next save.
 let quiet = false;           // set while the page itself rewrites a cell (the MODEL line)
+let syncing = false;         // set while another tab's edit is copied into a cell (see "other tabs" below)
+let saveFailed = false;
 function hash(t) { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 function load(key) { try { return localStorage.getItem(key); } catch { return null; } }
+const copies = {};           // hash of an original -> how many cells so far have that original
+function keys(original) {
+  const h = hash(original);
+  const n = (copies[h] = (copies[h] || 0) + 1);
+  let old = null;
+  try {
+    old = Object.keys(localStorage).filter((k) => k.startsWith("tt:v1:") && k.endsWith(`:${h}`))
+      .sort((a, b) => a.split(":")[2] - b.split(":")[2])[n - 1] || null;
+  } catch {}
+  return { key: `tt:v2:${h}:${n}`, old };
+}
 function save(cell) {
   const code = cell.view.state.doc.toString();
+  if (!syncing) cell.edited = true;          // the reader's own edit in this tab (other tabs' edits do not count)
   try {
     if (code === cell.original) localStorage.removeItem(cell.key);
     else localStorage.setItem(cell.key, code);
-  } catch {}
+    if (cell.oldKey) { localStorage.removeItem(cell.oldKey); cell.oldKey = null; }
+  } catch {
+    // full or blocked storage: the edit still runs, but say once that it will not survive a reload
+    if (!saveFailed) { saveFailed = true; $("save-note").hidden = false; }
+  }
 }
 // GitHub's dark colours for the editor
 const dark = [
@@ -344,9 +365,12 @@ for (const el of document.querySelectorAll(".cell")) {
   const cell = { el, original, scope, restore, ran: false, chosen: false, optional: el.classList.contains("optional"),
     episode: el.classList.contains("episode"), setup: el.classList.contains("setup"),
     local: el.classList.contains("local") };
-  cell.key = `tt:v1:${cells.length}:${hash(original)}`;
+  const k = keys(original);
+  cell.key = k.key;
+  let saved = restore ? null : load(cell.key);
+  if (saved == null && !restore && k.old) { saved = load(k.old); cell.oldKey = k.old; }
   cell.view = new EditorView({
-    doc: (!restore && load(cell.key)) || original,
+    doc: saved || original,
     parent: el.querySelector(".editor"),
     // the Shift-Enter binding comes first: basicSetup's own keymap would insert a line break instead
     extensions: [keymap.of([{ key: "Shift-Enter", run: () => { runClicked(cell); return true; } }]),
@@ -470,10 +494,142 @@ $("notebook").addEventListener("scroll", () => {
     const top = $("notebook").getBoundingClientRect().top + 90;
     let current = toc[0];
     for (const t of toc) if (t.el.getBoundingClientRect().top <= top) current = t;
+    // the heading just jumped to, even when the next one starts within the 90 px
+    const target = toc.find((t) => t.el === jumpTarget);
+    if (target && Math.abs(target.el.getBoundingClientRect().top - top + 90) < 20) current = target;
     for (const t of toc) t.li.classList.toggle("current", t === current);
     current?.li.scrollIntoView({ block: "nearest" });
   });
 });
+
+// --- jumps, the reading position, other tabs, leaving --------------------------------------------
+// The column (#notebook; below 1000 px the page itself) is what scrolls, so the browser neither restores its
+// position on a reload or Back, nor moves it on Back/Forward between headings: the page does both. CodeMirror lays
+// out an editor that is off screen with an estimated height and measures it once it comes into view, so the page
+// above a target can change height during and after a jump. A jump therefore puts its target at the top of the
+// column again on every frame until the layout has been still for half a second, or the reader scrolls.
+const scroller = () => (getComputedStyle($("notebook")).overflowY === "auto" ? $("notebook") : document.scrollingElement);
+const topOf = (s) => (s === document.scrollingElement ? 0 : s.getBoundingClientRect().top);
+let jumpId = 0;              // the jump in progress; a new jump or the reader's own scrolling ends it
+let jumpTarget = null;
+// off: how far below el's top the column's top goes (default: el's scroll-margin above it)
+function jump(el, off = -(parseFloat(getComputedStyle(el).scrollMarginTop) || 0)) {
+  const id = ++jumpId;
+  const s = scroller();
+  const t0 = performance.now();
+  let still = 0;
+  jumpTarget = el;
+  (function settle() {
+    if (id !== jumpId) return;
+    const delta = el.getBoundingClientRect().top + off - topOf(s);
+    const before = s.scrollTop;
+    if (Math.abs(delta) > 1) s.scrollTo({ top: before + delta, behavior: "instant" });
+    still = Math.abs(s.scrollTop - before) > 1 ? 0 : still + 1;      // at the end of the page it can't move: still
+    if (still < 30 && performance.now() - t0 < 6000) requestAnimationFrame(settle);
+  })();
+}
+for (const type of ["wheel", "touchstart", "keydown", "mousedown"]) {
+  addEventListener(type, () => { jumpId++; jumpTarget = null; }, { capture: true, passive: true });
+}
+const hashTarget = () => {
+  try { return location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch { return null; }
+};
+// Side-navigation clicks go through history (so Back returns) without the browser's own smooth jump.
+$("toc-list").addEventListener("click", (e) => {
+  const a = e.target.closest("a");
+  if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const el = document.getElementById(a.hash.slice(1));
+  if (!el) return;
+  e.preventDefault();
+  if (location.hash !== a.hash) history.pushState(null, "", a.hash);
+  jump(el);
+});
+// Back/Forward between headings, and links to headings in the text
+for (const type of ["hashchange", "popstate"]) addEventListener(type, () => { const el = hashTarget(); if (el) jump(el); });
+
+// The reading position, per tab (sessionStorage): the nearest heading or cell at or above the column's top, and how
+// far below its top the reader is. It is restored on a reload and on Back from another page, unless the address
+// names a heading: that wins.
+const POS = "tt-pos";
+const anchors = [...toc.map((t) => t.el), ...document.querySelectorAll("#notebook .cell")];
+function savePos() {
+  const s = scroller(), top = topOf(s);
+  let best = null, bestTop = -Infinity;
+  for (const el of anchors) {
+    if (!el.getClientRects().length) continue;                 // inside a closed fold
+    const y = el.getBoundingClientRect().top;
+    if (y <= top + 1 && y > bestTop) { best = el; bestTop = y; }
+  }
+  const at = s.scrollTop < 1 || !best ? null
+    : JSON.stringify({ at: best.id || `cell:${[...document.querySelectorAll("#notebook .cell")].indexOf(best)}`, off: top - bestTop });
+  try { if (at) sessionStorage.setItem(POS, at); else sessionStorage.removeItem(POS); } catch {}
+}
+function restorePos() {
+  const el = hashTarget();
+  if (el) return jump(el);
+  let p = null;
+  try { p = JSON.parse(sessionStorage.getItem(POS)); } catch {}
+  const m = /^cell:(\d+)$/.exec(p?.at || "");
+  const at = p && (m ? document.querySelectorAll("#notebook .cell")[+m[1]] : document.getElementById(p.at));
+  if (at) jump(at, p.off);
+}
+try { history.scrollRestoration = "manual"; } catch {}
+let posTimer = 0;
+addEventListener("scroll", (e) => {
+  if (e.target !== $("notebook") && e.target !== document) return;
+  clearTimeout(posTimer);
+  posTimer = setTimeout(savePos, 150);
+}, { capture: true, passive: true });
+addEventListener("pagehide", savePos);
+restorePos();
+// the browser's own jump to the address's heading can come at the load event, after this one
+let interacted = false;
+for (const type of ["wheel", "touchstart", "keydown", "mousedown"]) addEventListener(type, () => { interacted = true; }, { capture: true, passive: true, once: true });
+addEventListener("load", () => { if (!interacted) restorePos(); }, { once: true });
+
+// Other tabs: an edit saved in another tab reaches this one. A cell this tab has not edited takes it, as an edit
+// (saved, and marked to run again); a cell edited here keeps its text, and its state line says so.
+addEventListener("storage", (e) => {
+  const cell = e.key && cells.find((c) => c.key === e.key);
+  if (!cell) return;
+  const code = e.newValue ?? cell.original;
+  if (code === cell.view.state.doc.toString()) return;
+  if (cell.edited) {
+    cell.el.querySelector(".state").textContent = "Changed in another tab: this tab keeps its own text (the last one saved is kept on a reload).";
+    return;
+  }
+  syncing = true;
+  try { setCode(cell, code); } finally { syncing = false; }
+});
+
+// Leaving or reloading while a cell runs loses the run, its output and the replays: ask first (only then).
+addEventListener("beforeunload", (e) => {
+  if (document.querySelector(".cell.running") || $("run-all").disabled) { e.preventDefault(); e.returnValue = ""; }
+});
+
+// Esc stops a run, also from inside an editor (when the editor has no use for it: a menu or a selection to close).
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !e.defaultPrevented && !$("stop").hidden) $("stop").click();
+});
+
+// Below 1000 px the arena panel is pinned to the bottom of the screen. The reader can fold it to one line (the status
+// and Stop); on a short screen it starts folded, and opens when a run starts (unless the reader chose). Scrolling to a
+// cell leaves it clear of the panel.
+let panelChosen = false;
+function foldPanel(on) {
+  $("panel").classList.toggle("folded", on);
+  $("panel-toggle").textContent = on ? "Show arena" : "Hide arena";
+  $("panel-toggle").setAttribute("aria-expanded", String(!on));
+}
+$("panel-toggle").onclick = () => { panelChosen = true; foldPanel(!$("panel").classList.contains("folded")); };
+foldPanel(matchMedia("(max-width: 1000px) and (max-height: 560px)").matches);
+new MutationObserver(() => {
+  if (!$("stop").hidden && !panelChosen && $("panel").classList.contains("folded")) foldPanel(false);
+}).observe($("stop"), { attributes: true, attributeFilter: ["hidden"] });
+new ResizeObserver(() => {
+  const pinned = getComputedStyle($("panel")).position === "sticky";
+  document.documentElement.style.scrollPaddingBottom = pinned ? `${$("panel").offsetHeight}px` : "";
+}).observe($("panel"));
 
 // --- run all / run section ------------------------------------------------------------------
 // Runs cells in order (each with what it needs), stopping at the first error or at Stop. Run all skips
