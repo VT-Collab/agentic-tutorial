@@ -399,6 +399,17 @@ function drop(name) {
   delete loading[name];
 }
 
+// After a GPU crash the browser can withhold the GPU for a few seconds, or for the rest of the session.
+const NO_GPU_AFTER_DROP = (name) => `The GPU dropped ${name} and the browser hasn't given it back. Reload the page, `
+  + "or pick a model that doesn't run on the GPU.";
+async function gpuBack() {
+  for (let i = 0; i < 10; i++) {
+    try { if (await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" })) return true; } catch {}
+    await sleep(1000);
+  }
+  return false;
+}
+
 export async function chat(req, onProgress) {
   if (!remote(req.model)) {
     for (let attempt = 0; ; attempt++) {
@@ -407,9 +418,10 @@ export async function chat(req, onProgress) {
         return await engine.chat(req);
       } catch (err) {
         if (!gpuLost(err)) throw err;
-        if (attempt > 0) throw new Error(`The GPU dropped ${req.model} again; it may be short of memory. Close other tabs, or pick an OpenRouter or Ollama model.`);
+        if (attempt > 0) throw new Error(`The GPU dropped ${req.model} again; it may be short of memory. Close other tabs, or pick a model that doesn't run on the GPU.`);
         onProgress?.({ progress: 0, text: `The GPU dropped ${req.model}. Reloading it…` });
         drop(req.model);
+        if (!(await gpuBack())) throw new Error(NO_GPU_AFTER_DROP(req.model));
       }
     }
   }
@@ -427,5 +439,6 @@ function describe(err) {
   const s = String(err?.message || err);
   if (/PARTIAL_TRANSFER|partial/i.test(s)) return "the connection dropped mid-file";
   if (/NS_ERROR_NET|NetworkError|Failed to fetch|ERR_|input stream/i.test(s)) return "a network error";
+  if (/compatible GPU/i.test(s)) return "The browser gave this page no GPU. Reload the page, or pick a model that doesn't run on the GPU.";
   return s.replace(/^\[Exception\.\.\.\s*"?/, "").slice(0, 160);
 }
