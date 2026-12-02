@@ -289,15 +289,36 @@ const cells = [];
 const byId = {};
 
 // Edits are kept in this browser (localStorage), per cell; a cell whose original text changes starts over.
+// A cell's key is its original text (hashed) and which copy of that text it is, not its position: a cell added to
+// the page above it must not lose the reader's edit. Keys of the first version held the position too
+// (tt:v1:<index>:<hash>): such an edit is found by its hash, in page order, and moved to the new key on the next save.
 let quiet = false;           // set while the page itself rewrites a cell (the MODEL line)
+let syncing = false;         // set while another tab's edit is copied into a cell (see "other tabs" below)
+let saveFailed = false;
 function hash(t) { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 function load(key) { try { return localStorage.getItem(key); } catch { return null; } }
+const copies = {};           // hash of an original -> how many cells so far have that original
+function keys(original) {
+  const h = hash(original);
+  const n = (copies[h] = (copies[h] || 0) + 1);
+  let old = null;
+  try {
+    old = Object.keys(localStorage).filter((k) => k.startsWith("tt:v1:") && k.endsWith(`:${h}`))
+      .sort((a, b) => a.split(":")[2] - b.split(":")[2])[n - 1] || null;
+  } catch {}
+  return { key: `tt:v2:${h}:${n}`, old };
+}
 function save(cell) {
   const code = cell.view.state.doc.toString();
+  if (!syncing) cell.edited = true;          // the reader's own edit in this tab (other tabs' edits do not count)
   try {
     if (code === cell.original) localStorage.removeItem(cell.key);
     else localStorage.setItem(cell.key, code);
-  } catch {}
+    if (cell.oldKey) { localStorage.removeItem(cell.oldKey); cell.oldKey = null; }
+  } catch {
+    // full or blocked storage: the edit still runs, but say once that it will not survive a reload
+    if (!saveFailed) { saveFailed = true; $("save-note").hidden = false; }
+  }
 }
 // GitHub's dark colours for the editor
 const dark = [
@@ -344,9 +365,12 @@ for (const el of document.querySelectorAll(".cell")) {
   const cell = { el, original, scope, restore, ran: false, chosen: false, optional: el.classList.contains("optional"),
     episode: el.classList.contains("episode"), setup: el.classList.contains("setup"),
     local: el.classList.contains("local") };
-  cell.key = `tt:v1:${cells.length}:${hash(original)}`;
+  const k = keys(original);
+  cell.key = k.key;
+  let saved = restore ? null : load(cell.key);
+  if (saved == null && !restore && k.old) { saved = load(k.old); cell.oldKey = k.old; }
   cell.view = new EditorView({
-    doc: (!restore && load(cell.key)) || original,
+    doc: saved || original,
     parent: el.querySelector(".editor"),
     // the Shift-Enter binding comes first: basicSetup's own keymap would insert a line break instead
     extensions: [keymap.of([{ key: "Shift-Enter", run: () => { runClicked(cell); return true; } }]),
@@ -562,6 +586,21 @@ restorePos();
 let interacted = false;
 for (const type of ["wheel", "touchstart", "keydown", "mousedown"]) addEventListener(type, () => { interacted = true; }, { capture: true, passive: true, once: true });
 addEventListener("load", () => { if (!interacted) restorePos(); }, { once: true });
+
+// Other tabs: an edit saved in another tab reaches this one. A cell this tab has not edited takes it, as an edit
+// (saved, and marked to run again); a cell edited here keeps its text, and its state line says so.
+addEventListener("storage", (e) => {
+  const cell = e.key && cells.find((c) => c.key === e.key);
+  if (!cell) return;
+  const code = e.newValue ?? cell.original;
+  if (code === cell.view.state.doc.toString()) return;
+  if (cell.edited) {
+    cell.el.querySelector(".state").textContent = "Changed in another tab: this tab keeps its own text (the last one saved is kept on a reload).";
+    return;
+  }
+  syncing = true;
+  try { setCode(cell, code); } finally { syncing = false; }
+});
 
 // --- run all / run section ------------------------------------------------------------------
 // Runs cells in order (each with what it needs), stopping at the first error or at Stop. Run all skips
