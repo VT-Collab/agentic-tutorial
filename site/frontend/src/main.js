@@ -20,6 +20,8 @@ const viewer = webgl2() ? new Viewer($("canvas")) : null;
 let worker = null;
 let config = null;
 let running = false;
+let flags = null;            // shared with the worker: [0] stop, [1] interrupt, [2] a cell it sleeps on
+let shown = null;            // the robot and scene in the simulator now (from its last scene message)
 let reviewTimer = null;
 
 // Model choices beyond the mock: Qwen3-4B on this GPU, OpenRouter with the visitor's own key, and the visitor's
@@ -44,6 +46,7 @@ async function init() {
   ready = true;
   fill($("scene"), config.scenes);
   fillRobots();
+  if (shown) showScene(shown);
   gpu = await models.gpuInfo();
   try {
     await models.openrouter.finishSignIn();
@@ -121,7 +124,10 @@ $("ollama-use").onclick = async () => {
     note(names.length ? `${names.length} models from your Ollama.` : "Ollama is running but has no models. Try: ollama pull qwen3:8b");
     await fillModels(names.length ? `ollama:${names[0]}` : undefined);
   } catch {
-    note(`Can't reach Ollama at localhost:11434. Start it with OLLAMA_ORIGINS=${location.origin} ollama serve`);
+    // from an https page the browser may also block localhost until the visitor allows it
+    note(`Can't reach Ollama at localhost:11434. Start it with OLLAMA_ORIGINS=${location.origin} ollama serve`
+      + (location.protocol === "https:" ? ", and let this site reach apps on your device: allow \u201clocal network access\u201d"
+        + " when the browser asks, or in this site's settings (the icon left of the address)." : ""));
   }
 };
 
@@ -148,12 +154,13 @@ function startWorker() {
     worker.onerror = (e) => fail(`The simulator didn't load: ${e.message || "the worker failed"}.`);
     // shared memory lets the stop button reach running model code, and lets the worker pace motion in real time
     const sab = self.crossOriginIsolated ? new SharedArrayBuffer(12) : null;
+    flags = sab && new Int32Array(sab);
     worker.onmessage = ({ data: m }) => {
       if (m.type === "config") resolve(m.config);
       else if (m.type === "llm") answerModel(m);
       else handle(m);
     };
-    worker.postMessage({ type: "init", flags: sab });
+    worker.postMessage({ type: "init", flags: sab, embodiment: load("robot"), scene: load("scene") });
   });
 }
 
@@ -173,9 +180,9 @@ function send(msg) {
 
 function handle(m) {
   switch (m.type) {
-    case "scene": viewer.load(m); break;
+    case "scene": viewer.load(m); $("relations").innerHTML = ""; showScene(m); break;   // old relations: old scene
     case "frame": viewer.frame(m.poses); break;
-    case "status": if (!ready && m.state === "error") fail(m.detail || "The simulator didn't start."); setStatus(m.state, m.detail); break;
+    case "status": if ((!ready || m.startup) && m.state === "error") fail(m.detail || "The simulator didn't start."); setStatus(m.state, m.detail); break;
     case "log": log(m.role, m.text, m.image); break;
     case "episode": $("log").innerHTML = ""; $("plan").hidden = true; streams.clear(); stick = true; $("latest").hidden = true; break;
     case "stream_start": streamStart(m.id); break;
@@ -203,7 +210,25 @@ function handle(m) {
 function setStatus(state, detail = "") {
   running = !["idle", "done", "error"].includes(state);
   $("interrupt").hidden = !running;
+  if (!running) lockScene(false);
+  // a switch that failed (a robot file didn't download) leaves the old robot: show that one
+  if (state === "error" && shown) showScene(shown);
   $("status").textContent = (STATUS[state] || state) + (detail ? `: ${detail}` : "");
+}
+
+// The menus show what the simulator has loaded. They are locked while a task runs: the session refuses a switch
+// then, and the menu would show one robot while another one runs.
+function showScene(m) {
+  shown = m;
+  save("robot", m.embodiment);          // the next visit starts with it (only once it has loaded)
+  save("scene", m.scene);
+  if (!config || [...$("scene").options].every((o) => o.value !== m.scene)) return;
+  $("scene").value = m.scene;
+  fillRobots();
+  $("embodiment").value = m.embodiment;
+}
+function lockScene(on) {
+  $("scene").disabled = $("embodiment").disabled = on;
 }
 
 function log(role, text, image) {
@@ -455,6 +480,8 @@ function tab(name) {
   $("harness").classList.remove("collapsed");
 }
 for (const b of document.querySelectorAll("#harness .tabs button")) b.onclick = () => tab(b.dataset.tab);
+// on a phone the open panel would cover most of the scene
+if (matchMedia("(max-width: 800px)").matches) $("harness").classList.add("collapsed");
 $("harness-toggle").onclick = () => $("harness").classList.toggle("collapsed");
 $("skills").onchange = () => { save("skills", $("skills").checked ? "1" : "0"); send({ type: "use_skills", value: $("skills").checked }); };
 
@@ -467,9 +494,16 @@ $("task-form").onsubmit = (e) => {
   e.preventDefault();
   const task = $("task").value.trim() || $("task").placeholder;
   const model = $("model").value, info = modelInfo.get(model) || {};
+  lockScene(true);
   send({ type: "start", model, skills: $("skills").checked, vision: !!info.vision, task });
 };
-$("interrupt").onclick = () => send({ type: "interrupt" });
+// The worker is busy while the robot moves and reads messages only after the motion: write the flag it checks
+// every few physics steps. Without shared memory the message is all there is.
+function interrupt() {
+  if (flags) Atomics.store(flags, 1, 1);
+  else send({ type: "interrupt" });
+}
+$("interrupt").onclick = interrupt;
 $("review-form").onsubmit = (e) => {
   e.preventDefault();
   const text = $("correction").value.trim();
@@ -480,10 +514,12 @@ $("say-form").onsubmit = (e) => {
   e.preventDefault();
   const text = $("say").value.trim();
   if (text) send({ type: "say", text });
+  // while idle the session keeps it for the next task (and shows it then); say so now
+  if (text && !running) log("system", `Kept for the next task: ${text}`);
   $("say").value = "";
 };
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && running) send({ type: "interrupt" });
+  if (e.key === "Escape" && running) interrupt();
 });
 
 init();
