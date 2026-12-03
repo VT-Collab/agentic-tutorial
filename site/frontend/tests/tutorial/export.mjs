@@ -36,7 +36,10 @@ and returns the model's text. execute() runs the JSON tool call in that text.
 """
 `;
 if (process.argv[2] === "--steps") {
-  const steps = parts.filter((p) => Number(p.section.split(" ")[0]) <= 3 && !p.local);
+  // the paper's numbering: the page splits its Section 2 (Implementing an Agentic Policy) into Sections 2 and 3
+  const paper = { 3: "2 Implementing an Agentic Policy" };
+  const steps = parts.filter((p) => Number(p.section.split(" ")[0]) <= 3 && !p.local)
+    .map((p) => ({ ...p, section: paper[p.section.split(" ")[0]] ?? p.section }));
   process.stdout.write(buildScript(steps).replace(/^"""[\s\S]*?"""\n/, STEPS));
 } else {
   process.stdout.write(buildScript(parts));

@@ -50,7 +50,7 @@ def approach(p):
     goto(p)
 
 
-# ---- 3 How Do Agentic Policies Work? -----------------------------------------
+# ---- 2 Implementing an Agentic Policy ----------------------------------------
 MODEL = "MultiverseComputingCAI/LittleLamb-ToolCalling"
 
 tokenizer = AutoTokenizer.from_pretrained(MODEL)
