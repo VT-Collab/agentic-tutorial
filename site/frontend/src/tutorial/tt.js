@@ -7,6 +7,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import "./layout.js";
 import { draw } from "./arena.js";
 import * as models from "./models.js";
 import { MODELS } from "./models_config.js";
