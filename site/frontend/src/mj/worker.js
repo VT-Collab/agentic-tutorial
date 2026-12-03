@@ -28,6 +28,8 @@ self.checkFlags = () => {
   if (!flags) return 0;
   return (Atomics.load(flags, 0) ? 1 : 0) | (Atomics.exchange(flags, 1, 0) ? 2 : 0);
 };
+// an interrupt pressed as an episode ends must not pause the next one (session.py clears it at both ends)
+self.clearInterrupt = () => { if (flags) Atomics.store(flags, 1, 0); };
 
 // The sim runs far faster than real time; space the frames out on the wall clock so motion plays at speed.
 let wall0 = 0, sim0 = 0;
@@ -60,9 +62,15 @@ const loaded = new Set();
 let config = null;
 async function loadRobot(host, dir) {
   if (loaded.has(dir)) return;
-  const src = await (await fetch(`${BASE}mujoco/${dir}/SOURCE.json`)).json();
-  await Promise.all(src.files.map(async (f) => {
+  const get = async (f) => {
     const r = await fetch(`${BASE}mujoco/${dir}/${f}`);
+    // a 404 page read as a mesh fails later with an unrelated MuJoCo or Python error
+    if (!r.ok) throw new Error(`couldn't download ${dir}/${f} (${r.status}). Check the connection and reload the page.`);
+    return r;
+  };
+  const src = await (await get("SOURCE.json")).json();
+  await Promise.all(src.files.map(async (f) => {
+    const r = await get(f);
     if (f.endsWith(".xml")) {
       py.FS.mkdirTree(`/mujoco/${dir}`);
       py.FS.writeFile(`/mujoco/${dir}/${f}`, await r.text());
@@ -105,9 +113,16 @@ async function init(msg) {
   session.build(msg.embodiment || "panda", msg.scene || "cubes");
 }
 
+// of a Python traceback, the reader needs the error at its end, not the frames
+function reason(e) {
+  const text = String(e.message || e), lines = text.trimEnd().split("\n");
+  return text.startsWith("Traceback") ? lines.slice(lines.findLastIndex((l) => /^\s/.test(l)) + 1).join(" ") : text;
+}
+
 onmessage = ({ data: m }) => {
   if (m.type === "init") {
-    init(m).catch((e) => postMessage({ type: "status", state: "error", detail: `could not start: ${e.message || e}` }));
+    // startup: the page shows this in its fail panel, even after the config has arrived
+    init(m).catch((e) => postMessage({ type: "status", state: "error", startup: true, detail: `could not start: ${reason(e)}` }));
     return;
   }
   if (m.type === "llm_reply") {
@@ -118,8 +133,8 @@ onmessage = ({ data: m }) => {
     return;
   }
   if (!session) return;
+  // the page writes the interrupt flag itself (it arrives here only once the motion is over)
   if (flags && m.type === "stop") Atomics.store(flags, 0, 1);
-  if (flags && m.type === "interrupt") Atomics.store(flags, 1, 1);
   if (flags && m.type === "start") Atomics.store(flags, 0, 0);
   // in order: a reset may first fetch its robot's files, and a start sent right after must wait for it
   chain = chain.then(async () => {
