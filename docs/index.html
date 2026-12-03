@@ -31,8 +31,7 @@
       <p class="eyebrow">Robot control with off-the-shelf vision-language models</p>
       <h1>Agentic Policies: A Tutorial</h1>
       <p class="lede">
-        An off-the-shelf language model plus a harness that connects it to a robot. The model acts in a closed
-        loop: it decides what to sense or how to move, sees the result, and decides again. No robot data, no training.
+        An off-the-shelf VLM plus a harness that connects it to a robot. No robot data, no training.
       </p>
       <p class="authors">Benjamin A. Christie, Simon Stepputtis, Dylan P. Losey &middot; Virginia Tech</p>
       <div class="actions">
@@ -65,7 +64,7 @@ Goal coverage 0.98.
 done
 relations: ..., on(red cube, green cube)</pre></div>
         <div class="body">
-          <h2>GitHub</h2>
+          <h2>Github</h2>
           <p>A Python package with the agentic loop, Push-T and the arm. Use your own models and robots.</p>
         </div>
       </a>
@@ -74,11 +73,12 @@ relations: ..., on(red cube, green cube)</pre></div>
     <section class="about">
       <h2>What is an agentic policy?</h2>
       <p>
-        An agentic policy controls a robot with an off-the-shelf language or vision-language model. The designer gives
-        the model tools to call (functions such as <code>push_block</code>), a prompt, and a runtime that executes each
-        call and returns what happened. The tutorial builds one for the Push-T task step by step, in Python that runs in
-        your browser, then works through the three challenges that the paper addresses: grounding the model in the
-        robot's world, learning from experience, and safety.
+General-purpose policies are a goal of modern robotics. One hypothesis for reaching general-purpose robot policies is to train increasingly large robot foundation models on as much robot data as possible, just as internet-scale data has created ever-more-capable language models.
+Unfortunately, embodied robot data is more scarce and expensive than language and vision data. Agentic policies take a different route: pairing an off-the-shelf language or vision-language model with a harness that the designer builds to connect that model to the robot.
+The model is never trained on the robot or task. Instead, the model leverages its common-sense reasoning capabilities in a closed loop: it decides what to sense or how to move, observes the result, and decides again.
+This tutorial is intended to guide designers who want to build their own agentic policies. We begin by formalizing an agentic policy and the loop that it runs. We then identify what the designer must provide: the model, and a harness made of the tools, the prompt, and the runtime. 
+Once the minimal implementation is complete, we outline three central challenges for more complex agentic policies: (1) how the model is grounded in the physical world, (2) how the policy continues to learn over time without retraining the model, and (3) how designers can improve the safety of these black-box systems.
+For each challenge we show where the agentic policy can fall short, extend our Push-T code, and lay out the design decisions and the tensions that remain unresolved.
       </p>
     </section>
   </main>
