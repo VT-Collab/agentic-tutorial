@@ -21,7 +21,7 @@ test = ["pytest>=8"]
 agentic-policies = "agentic_policies.cli:main"
 
 [project.urls]
-Homepage = "https://collab.me.vt.edu/agentic-tutorial/"
+Homepage = "https://agenticpolicies.org/"
 Source = "https://github.com/VT-Collab/agentic-tutorial"
 
 [tool.setuptools.packages.find]

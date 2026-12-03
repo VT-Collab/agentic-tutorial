@@ -1,12 +1,12 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 
-// The build goes to ./docs at the repo root, which GitHub Pages serves at collab.me.vt.edu/agentic-tutorial/.
+// The build goes to ./docs at the repo root, which GitHub Pages serves at agenticpolicies.org (public/CNAME).
 // The showcase's Python and robot files live in the package at code/ (public/mujoco links there).
 const CODE = resolve(__dirname, "../../code");
 
 export default defineConfig(({ command }) => ({
-  base: process.env.BASE || (command === "build" ? "/agentic-tutorial/" : "/"),
+  base: process.env.BASE || "/",
   resolve: { alias: { "@code": CODE } },
   server: {
     port: 5173,

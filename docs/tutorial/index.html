@@ -1,32 +1,32 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <script src="/agentic-tutorial/coi-serviceworker.js"></script>   <!-- cross-origin isolation on GitHub Pages -->
+  <script src="/coi-serviceworker.js"></script>   <!-- cross-origin isolation on GitHub Pages -->
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Build an Agentic Policy: LLM Robot Control Tutorial</title>
   <meta name="description" content="Step-by-step tutorial: an off-the-shelf language model controls a robot through tool calls on Push-T. Run the paper's Python code in your browser." />
   <meta name="author" content="Benjamin A. Christie, Simon Stepputtis, Dylan P. Losey" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
-  <link rel="canonical" href="https://collab.me.vt.edu/agentic-tutorial/tutorial/" />
+  <link rel="canonical" href="https://agenticpolicies.org/tutorial/" />
   <meta property="og:type" content="article" />
   <meta property="og:site_name" content="Agentic Policies" />
   <meta property="og:locale" content="en_US" />
   <meta property="og:title" content="Build an Agentic Policy: LLM Robot Control Tutorial" />
   <meta property="og:description" content="Step-by-step tutorial: an off-the-shelf language model controls a robot through tool calls on Push-T. Run the paper's Python code in your browser." />
-  <meta property="og:url" content="https://collab.me.vt.edu/agentic-tutorial/tutorial/" />
-  <meta property="og:image" content="https://collab.me.vt.edu/agentic-tutorial/img/preview.png" />
+  <meta property="og:url" content="https://agenticpolicies.org/tutorial/" />
+  <meta property="og:image" content="https://agenticpolicies.org/img/preview.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="Two robot arms at a table: Agentic Policies, a tutorial on robot control with off-the-shelf vision-language models" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Build an Agentic Policy: LLM Robot Control Tutorial" />
   <meta name="twitter:description" content="Step-by-step tutorial: an off-the-shelf language model controls a robot through tool calls on Push-T. Run the paper's Python code in your browser." />
-  <meta name="twitter:image" content="https://collab.me.vt.edu/agentic-tutorial/img/preview.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": ["LearningResource", "TechArticle"], "headline": "Agentic Policies: A Tutorial", "name": "Build an Agentic Policy", "url": "https://collab.me.vt.edu/agentic-tutorial/tutorial/", "image": "https://collab.me.vt.edu/agentic-tutorial/img/preview.png", "learningResourceType": "Tutorial", "inLanguage": "en", "isAccessibleForFree": true, "keywords": "agentic policy, agentic policies, LLM robot control, vision-language model robot control, VLM robotics, tool calling, LLM agents for robotics, robot manipulation, Push-T, MuJoCo, robotics tutorial", "author": [{"@type": "Person", "name": "Benjamin A. Christie", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Simon Stepputtis", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Dylan P. Losey", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}], "publisher": [{"@type": "ResearchOrganization", "name": "Collaborative Robotics Lab (Collab), Virginia Tech", "url": "https://collab.me.vt.edu"}, {"@type": "ResearchOrganization", "name": "Thinking Embodied Agents Lab (TEA Lab)", "url": "https://tealab.ai"}], "funder": {"@type": "Organization", "name": "U.S. National Science Foundation"}, "teaches": ["How agentic policies control robots with off-the-shelf language and vision-language models", "Designing tools, prompts and runtimes for LLM robot control", "Grounding, learning (memory) and safety for agentic robot policies"], "programmingLanguage": "Python", "isPartOf": {"@type": "WebSite", "name": "Agentic Policies", "url": "https://collab.me.vt.edu/agentic-tutorial/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Agentic Policies", "item": "https://collab.me.vt.edu/agentic-tutorial/"}, {"@type": "ListItem", "position": 2, "name": "Tutorial", "item": "https://collab.me.vt.edu/agentic-tutorial/tutorial/"}]}]}</script>
-  <script type="module" crossorigin src="/agentic-tutorial/assets/tutorial-C8ghccC4.js"></script>
-  <link rel="modulepreload" crossorigin href="/agentic-tutorial/assets/models-BSDjGQ3Z.js">
-  <link rel="stylesheet" crossorigin href="/agentic-tutorial/assets/tutorial-Jyfs-g43.css">
+  <meta name="twitter:image" content="https://agenticpolicies.org/img/preview.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": ["LearningResource", "TechArticle"], "headline": "Agentic Policies: A Tutorial", "name": "Build an Agentic Policy", "url": "https://agenticpolicies.org/tutorial/", "image": "https://agenticpolicies.org/img/preview.png", "learningResourceType": "Tutorial", "inLanguage": "en", "isAccessibleForFree": true, "keywords": "agentic policy, agentic policies, LLM robot control, vision-language model robot control, VLM robotics, tool calling, LLM agents for robotics, robot manipulation, Push-T, MuJoCo, robotics tutorial", "author": [{"@type": "Person", "name": "Benjamin A. Christie", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Simon Stepputtis", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Dylan P. Losey", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}], "publisher": [{"@type": "ResearchOrganization", "name": "Collaborative Robotics Lab (Collab), Virginia Tech", "url": "https://collab.me.vt.edu"}, {"@type": "ResearchOrganization", "name": "Thinking Embodied Agents Lab (TEA Lab)", "url": "https://tealab.ai"}], "funder": {"@type": "Organization", "name": "U.S. National Science Foundation"}, "teaches": ["How agentic policies control robots with off-the-shelf language and vision-language models", "Designing tools, prompts and runtimes for LLM robot control", "Grounding, learning (memory) and safety for agentic robot policies"], "programmingLanguage": "Python", "isPartOf": {"@type": "WebSite", "name": "Agentic Policies", "url": "https://agenticpolicies.org/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Agentic Policies", "item": "https://agenticpolicies.org/"}, {"@type": "ListItem", "position": 2, "name": "Tutorial", "item": "https://agenticpolicies.org/tutorial/"}]}]}</script>
+  <script type="module" crossorigin src="/assets/tutorial-DSfvz6K1.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/models-BnEybzXo.js">
+  <link rel="stylesheet" crossorigin href="/assets/tutorial-C_vnE_e2.css">
 </head>
 <body>
   <main>
@@ -35,6 +35,13 @@
       <ol id="toc-list"></ol>
     </nav>
     <article id="notebook">
+      <noscript>
+        <p class="hint key">
+          This page needs JavaScript: it runs the code cells, shows their code and draws the math in your browser.
+          Without it, the <a href="https://github.com/VT-Collab/agentic-tutorial/tree/main/code">Python package on GitHub</a>
+          runs the paper's Push-T example on your own computer.
+        </p>
+      </noscript>
       <header>
         <h1>Agentic Policies: A Tutorial</h1>
         <p class="lede">
@@ -58,6 +65,7 @@
           <div class="row tools">
             <button id="download" title="All sections except Your turn, as one script for the paper's packages">Download script</button>
             <button id="reset-all" title="Your edits are kept in this browser">Reset all edits</button>
+            <span id="save-note" role="status" hidden>Edits can't be saved in this browser: they will be gone after a reload.</span>
           </div>
           <details id="own-copy">
             <summary>Have the model files? Load them from a folder</summary>
@@ -1115,7 +1123,8 @@ imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
       </div>
       <div id="runbar">
         <span id="pystatus">Python not loaded</span>
-        <button id="stop" hidden>Stop</button>
+        <button id="panel-toggle" type="button" aria-controls="panel">Hide arena</button>
+        <button id="stop" title="Stop the run (Esc)" hidden>Stop</button>
       </div>
       <div id="episodes-head" hidden>Replay <span id="episodes"></span></div>
       <ol id="log"></ol>

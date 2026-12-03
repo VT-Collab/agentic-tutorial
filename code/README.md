@@ -1,6 +1,6 @@
 # agentic-policies
 
-The code of [Agentic Policies: A Tutorial](https://collab.me.vt.edu/agentic-tutorial/), to run on your own machine:
+The code of [Agentic Policies: A Tutorial](https://agenticpolicies.org/), to run on your own machine:
 the agentic loop, the paper's Push-T example, and the site's showcase: the agentic policy on robots in MuJoCo,
 at a table (Panda, two Pipers, two YAMs, ALOHA, the G1 humanoid) and in a kitchen (TidyBot, G1).
 

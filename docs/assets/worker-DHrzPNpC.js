@@ -1,4 +1,4 @@
-(function(){"use strict";var Z=`"""Agentic policies: an off-the-shelf model plus a harness (prompt, tools, runtime) that connects it to a robot.
+(function(){"use strict";var $=`"""Agentic policies: an off-the-shelf model plus a harness (prompt, tools, runtime) that connects it to a robot.
 
     from agentic_policies import AgenticPolicy, make_model, tool_schema
     from agentic_policies.pusht import PushT          # the paper's running example (pip extra: pusht)
@@ -11,7 +11,7 @@ from .tools import tool_schema
 
 __version__ = "0.1.0"
 __all__ = ["AgenticPolicy", "Episode", "make_model", "tool_schema"]
-`,ee=`"""Robot arms at a table in MuJoCo with the paper's agentic policy: the site's showcase.
+`,Z=`"""Robot arms at a table in MuJoCo with the paper's agentic policy: the site's showcase.
 The same code runs in the browser (Pyodide, site/frontend/src/mj) and here (sim/host.py on mujoco)."""
 
 
@@ -19,7 +19,7 @@ def run_arm(*args, **kwargs):
     """See run.run_arm."""
     from .run import run_arm
     return run_arm(*args, **kwargs)
-`,ne=`## AgileX PiPER Description (MJCF)
+`,ee=`## AgileX PiPER Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 2.3.4 or later.
@@ -58,7 +58,7 @@ This model is released under an [MIT License](LICENSE).
 ## Acknowledgement
 
 This model was graciously contributed by [Omar Rayyan](https://orayyan.com/).
-`,te=`# ALOHA Description (MJCF)
+`,ne=`# ALOHA Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 3.1.1 or later.
@@ -104,7 +104,7 @@ If you use this model in your work, please use the following citation:
     year = {2024},
 }
 \`\`\`
-`,oe=`# Franka Emika Panda Description (MJCF)
+`,te=`# Franka Emika Panda Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 2.3.3 or later.
@@ -166,7 +166,7 @@ A version of the Franka Emika Panda environment was created for MJX. Steps:
 ## License
 
 This model is released under an [Apache-2.0 License](LICENSE).
-`,se=`# Yet Another Manipulator (YAM) Description (MJCF)
+`,oe=`# Yet Another Manipulator (YAM) Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 3.2.0 or later.
@@ -222,7 +222,7 @@ Derived from \`yam.xml\` and I2RT's SDK repository ([i2rt-robotics/i2rt](https:/
 ## License
 
 This model is released under an [MIT License](LICENSE).
-`,ae=`# Stanford TidyBot Description (MJCF)
+`,se=`# Stanford TidyBot Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 3.1.0 or later.
@@ -263,7 +263,7 @@ If you use this work in an academic context, please cite the following publicati
   year = {2023}
 }
 \`\`\`
-`,re=`# Unitree G1 Description (MJCF)
+`,ae=`# Unitree G1 Description (MJCF)
 
 > [!IMPORTANT]
 > Requires MuJoCo 2.3.4 or later.
@@ -327,13 +327,13 @@ If you use the MJX model in your work, please use the following citation:
   url={https://arxiv.org/abs/2502.08844},
 }
 \`\`\`
-`,ie=`class Interrupted(Exception):
+`,re=`class Interrupted(Exception):
     """The visitor pressed stop-and-correct."""
 
 
 class Stopped(Exception):
     """The episode was cancelled (reset, new task, or disconnect)."""
-`,le=`"""The visitor, as seen from inside the worker. Waiting is async: the page keeps delivering messages meanwhile."""
+`,ie=`"""The visitor, as seen from inside the worker. Waiting is async: the page keeps delivering messages meanwhile."""
 
 from __future__ import annotations
 
@@ -410,7 +410,7 @@ class Human:
         text = (m or {}).get("text", "").strip()
         self.emit({"type": "log", "role": "human", "text": text or "(no answer)"})
         return text
-`,de="",me=`"""Model clients for the browser showcase: models on the page, and a mock for tests and offline use."""
+`,le="",de=`"""Model clients for the browser showcase: models on the page, and a mock for tests and offline use."""
 
 from __future__ import annotations
 
@@ -633,11 +633,11 @@ def make_llm(spec: str | None) -> LLM:
 
 def available_models() -> list[str]:
     return ["mock", *BROWSER_MODELS]
-`,fe=`from .agentic import Agentic
+`,me=`from .agentic import Agentic
 from .scripted import Scripted
 
 POLICIES = {p.name: p for p in (Agentic, Scripted)}     # scripted: a fixed pick-and-place, for tests
-`,pe=`"""The paper's agentic policy on the arm:  a_k ~ pi(. | tau, rho, h_k),  o_{k+1} = Exec_T(a_k),  h_{k+1} = (h_k, a_k, o_{k+1}).
+`,fe=`"""The paper's agentic policy on the arm:  a_k ~ pi(. | tau, rho, h_k),  o_{k+1} = Exec_T(a_k),  h_{k+1} = (h_k, a_k, o_{k+1}).
 
 The tools T: robot primitives (scene, motion, gripper), execute(code) for anything else, ask_human, done and stop.
 With skills on, save_skill too, and every saved skill becomes a tool: a skill is an action the model saved for
@@ -928,7 +928,7 @@ class Agentic(Policy):
         except Exception as e:
             o = f"Error: {type(e).__name__}: {e}"
         return str(o)
-`,ce=`from __future__ import annotations
+`,pe=`from __future__ import annotations
 
 import base64
 
@@ -1026,7 +1026,7 @@ class Policy:
 
 
 __all__ = ["Context", "Policy", "strip_fences", "API_DOC"]
-`,he=`from ..errors import Interrupted
+`,ce=`from ..errors import Interrupted
 import re
 
 from ..sim.robot_api import open_unit, pick_and_place
@@ -1065,7 +1065,7 @@ class Scripted(Policy):
                     ctx.log("policy", f"retargeting {a} -> {new[0]}")
                 continue
             i += 1
-`,_e=`"""Run the showcase's agentic policy on this machine, with the site's code: robot arms at a table in MuJoCo."""
+`,he=`"""Run the showcase's agentic policy on this machine, with the site's code: robot arms at a table in MuJoCo."""
 
 from __future__ import annotations
 
@@ -1144,7 +1144,7 @@ async def _run(tasks, model, robot, scene, skills, viewer, interactive, policy, 
     if view is not None:
         view.close()
     return results
-`,ue=`"""One showcase session: the world, the saved skills, and episodes of the agentic policy.
+`,_e=`"""One showcase session: the world, the saved skills, and episodes of the agentic policy.
 
 The page (or arm/run.py) calls receive(msg) for everything it sends. An episode runs as an asyncio task, so
 stops, corrections and answers keep arriving while the model thinks.
@@ -1202,7 +1202,8 @@ class Session:
         if kind == "stop":
             self._stop = True
         elif kind == "interrupt":
-            self._interrupt = True
+            if self.running():        # one that arrives after the episode ended must not pause the next
+                self._interrupt = True
         elif kind in ("say", "approve"):
             if self.running():
                 self.inbox.put(msg)
@@ -1213,7 +1214,9 @@ class Session:
         elif self.running():
             self.emit({"type": "log", "role": "system", "text": "Busy: stop the current episode first."})
         elif kind == "reset":
+            notes = self.human.notes if self.human else []     # what the visitor said while idle is still for the next task
             self.build(msg.get("embodiment", "panda"), msg.get("scene", "cubes"))
+            self.human.notes = notes
         elif kind == "start":
             self.task = asyncio.ensure_future(self.run_episode(msg))
 
@@ -1236,6 +1239,8 @@ class Session:
         return True
 
     def show_tools(self) -> None:
+        if self.world is None:        # the world failed to build: there are no tools to show
+            return
         ctx = self._context(None)
         announce(ctx, make_tools(ctx, ctx.namespace(), self.memory["_use_skills"]), self.memory["_use_skills"])
 
@@ -1244,6 +1249,11 @@ class Session:
                        review_s=None, memory=self.memory)
 
     # --- world --------------------------------------------------------------------------------------
+    def _clear_interrupt(self) -> None:
+        self._interrupt = False
+        if _js is not None and hasattr(_js, "clearInterrupt"):
+            _js.clearInterrupt()
+
     def _on_step(self) -> None:
         """Called every few physics steps. Messages can't arrive while model code runs, so the page's
         stop/interrupt buttons also set flags in shared memory (worker.js checkFlags)."""
@@ -1276,7 +1286,8 @@ class Session:
         if "skills" in msg:
             self.memory["_use_skills"] = bool(msg["skills"])
         llm = make_llm(msg.get("model"))
-        self._stop = self._interrupt = False
+        self._stop = False
+        self._clear_interrupt()
         ctx = self._context(llm)
         label = policy_cls.label + (f" with {llm.name}" if policy_cls.uses_llm else "")
         emit({"type": "episode", "task": task, "policy": policy_cls.name})
@@ -1298,11 +1309,12 @@ class Session:
             traceback.print_exc()
             ctx.status("error", str(e)[:200])
         finally:
-            self._stop = self._interrupt = False
+            self._stop = False
+            self._clear_interrupt()
 
 
 __all__ = ["Session", "scenes", "skills_of"]
-`,ge="",be=`"""Robots for the MuJoCo world, from MuJoCo Menagerie (public/mujoco/<dir>/, see scripts/vendor_menagerie.py).
+`,ue="",ge=`"""Robots for the MuJoCo world, from MuJoCo Menagerie (public/mujoco/<dir>/, see scripts/vendor_menagerie.py).
 
 A robot file is attached into the scene under a prefix, so two copies can share one scene (bimanual).
 Names in Arm (joints, actuators, bodies) are as in the robot's own XML; the world adds the prefix.
@@ -1466,7 +1478,7 @@ EMBODIMENTS = {
         robots=[Robot("stanford_tidybot", "tidybot.xml", "base_link", "tb/", key=None, riser=("gen3/base_link", 0.4))],
         arms=[_tidybot()]),
 }
-`,ye=`"""The MuJoCo side of the world, on the mujoco package: compile scenes, step, IK, contacts, grasp welds,
+`,be=`"""The MuJoCo side of the world, on the mujoco package: compile scenes, step, IK, contacts, grasp welds,
 checkpoints, and the geometry and poses a renderer draws.
 
 A line-for-line port of site/frontend/src/mj/sim_host.js (the browser's host on MuJoCo's WASM build), so
@@ -1794,7 +1806,7 @@ def _mat2quat(m) -> list[float]:
         q = [(c + g) / s, (f + h) / s, s / 4, (d - b) / s]
     n = np.linalg.norm(q)
     return [float(v / n) for v in q]
-`,we=`"""A kitchen in MJCF: a wall oven in a tall unit, a counter run over a drawer unit and a cabinet; a fridge; a
+`,ye=`"""A kitchen in MJCF: a wall oven in a tall unit, a counter run over a drawer unit and a cabinet; a fridge; a
 microwave on the counter; an island. Floor at z=0. Fronts face -x (toward the robot's start).
 
 Each unit that opens is a static carcass body with one moving child (door or drawer) on a hinge or slide joint;
@@ -1981,7 +1993,7 @@ def build() -> tuple[str, dict]:
     ]
     furniture = {"counter": "surface", "island": "surface", "plain cabinet": "furniture"}
     return "".join(xml), {"units": units, "furniture": furniture, "objects": objects, "walls": ["wall"]}
-`,ke=`"""The API that LLM-written code calls. Same functions on every embodiment.
+`,we=`"""The API that LLM-written code calls. Same functions on every embodiment.
 
 (Browser copy of site/backend/app/sim/robot_api.py, on the MuJoCo world.)
 
@@ -2259,7 +2271,7 @@ def open_unit(robot: RobotAPI, name: str, fraction: float | None = None) -> bool
             robot.move_to(list(p), arm=arm)
     robot.open_gripper(arm=arm)
     return robot.get_object(name)["open_fraction"] >= 0.45
-`,ve=`"""Extra API text for mobile robots and scenes with things that open (added by RobotAPI.doc())."""
+`,ke=`"""Extra API text for mobile robots and scenes with things that open (added by RobotAPI.doc())."""
 
 MOBILE_DOC = """\\
 Mobile base (this robot can drive; arms only reach about {reach} m from the base, so drive first):
@@ -2276,7 +2288,7 @@ Things that open (kind "articulated": oven, drawer, cabinet, fridge, microwave).
   close_gripper() at a handle grabs it; moving the tool then pulls the door or drawer. A drawer slides along
   front_normal; a door swings on an arc around its hinge axis. open_gripper() lets go.
 """
-`,xe=`"""Run LLM-written code against the robot API.
+`,ve=`"""Run LLM-written code against the robot API.
 
 Visitors steer the model (task text, corrections), so model code is untrusted. Layers:
 1. The process that runs it holds no secrets: the server has no model keys (models run in the visitor's browser).
@@ -2399,7 +2411,7 @@ def run_code(code: str, ns: dict) -> tuple[str, str | None]:
             frames = [l for l in tb if "<llm>" in l]
             err = "\\n".join(frames[-1:] + tb[-1:])
     return out.getvalue(), err
-`,je=`"""Scenes: a list of objects on a table. Positions are in the world frame, table top at z=0."""
+`,xe=`"""Scenes: a list of objects on a table. Positions are in the world frame, table top at z=0."""
 
 SCENES = {
     "cubes": {
@@ -2434,7 +2446,7 @@ def embodiments_for(scene: str) -> list[str]:
     from .embodiments import EMBODIMENTS
     spec = SCENES[scene]
     return spec.get("embodiments") or [n for n, e in EMBODIMENTS.items() if e.tabletop]
-`,qe=`"""Tiny task parser shared by the scripted policy and the mock LLM."""
+`,je=`"""Tiny task parser shared by the scripted policy and the mock LLM."""
 
 import re
 
@@ -2469,7 +2481,7 @@ def pick_place_pairs(text: str, objects: list[str]) -> list[tuple[str, str]]:
     for i in range(0, len(names) - 1, 2):
         pairs.append((names[i], names[i + 1]))
     return pairs
-`,Ne=`"""MuJoCo world: robots at a table with scene objects, or a mobile robot in a kitchen.
+`,qe=`"""MuJoCo world: robots at a table with scene objects, or a mobile robot in a kitchen.
 
 Runs in the browser (Pyodide; the host is site/frontend/src/mj/sim_host.js on MuJoCo's WASM build) and locally
 (the host is sim/host.py on the mujoco package). Tight loops (stepping, IK, contacts) live in the host; this
@@ -3434,7 +3446,7 @@ def slerp(q0, q1, t):
         return list(q / np.linalg.norm(q))
     th = math.acos(d)
     return list((math.sin((1 - t) * th) * q0 + math.sin(t * th) * q1) / math.sin(th))
-`,Te=`"""agentic-policies pusht | arm: the paper's Push-T example and the site's MuJoCo showcase, on this machine."""
+`,Ne=`"""agentic-policies pusht | arm: the paper's Push-T example and the site's MuJoCo showcase, on this machine."""
 
 from __future__ import annotations
 
@@ -3478,7 +3490,7 @@ def main(argv=None) -> None:
 
 if __name__ == "__main__":
     main()
-`,Ee=`"""Models: the decision maker pi of an agentic policy. Every model answers chat(messages, tools) with text;
+`,Te=`"""Models: the decision maker pi of an agentic policy. Every model answers chat(messages, tools) with text;
 tool calls come back inside it as <tool_call>{"name": ..., "arguments": ...}</tool_call>, the format the
 paper's runtime reads, whatever the model's own API returns.
 
@@ -3624,7 +3636,7 @@ def make_model(spec: str = "mock", **kw) -> Model:
         return OpenAICompatible(rest, os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
                                 os.environ.get("OPENAI_API_KEY", "none"), name=spec)
     raise ValueError(f"unknown model {spec!r}: use mock, hf:<repo>, ollama:<name>, openrouter:<id> or openai:<model>")
-`,Ae=`"""The agentic loop of the paper:  a_k ~ pi(. | tau, rho, h_k),  o_{k+1} = Exec_T(a_k),  h_{k+1} = (h_k, a_k, o_{k+1}).
+`,Ee=`"""The agentic loop of the paper:  a_k ~ pi(. | tau, rho, h_k),  o_{k+1} = Exec_T(a_k),  h_{k+1} = (h_k, a_k, o_{k+1}).
 
     policy = AgenticPolicy(model, prompt=rho, tools=[push_block, rotate_block, done])
     episode = policy.run(task, first_observation)
@@ -3704,7 +3716,7 @@ class AgenticPolicy:
                 break
         self.log("Ended by the model." if ep.ended else "The budget ran out.")
         return ep
-`,Se=`"""The paper's running example: Push-T (gym-pusht) with the harness of Steps 1-6 and the challenge variants.
+`,Ae=`"""The paper's running example: Push-T (gym-pusht) with the harness of Steps 1-6 and the challenge variants.
 
     from agentic_policies import make_model
     from agentic_policies.pusht import PushT
@@ -4018,7 +4030,7 @@ class PushT:
                     {"role": "user", "content": f"{record}\\n{facts}"}]
         sampling = PAPER_SAMPLING if getattr(model, "name", "").startswith("hf:") else {}
         return model.chat(messages, tools=[], **sampling)
-`,Oe=`"""Tools: Python functions whose signature and docstring are the description the model reads."""
+`,Se=`"""Tools: Python functions whose signature and docstring are the description the model reads."""
 
 from __future__ import annotations
 
@@ -4051,5 +4063,6 @@ def tool_schema(fn) -> dict:
     if required:
         parameters["required"] = required
     return {"type": "function", "function": {"name": fn.__name__, "description": description, "parameters": parameters}}
-`;const Me=["plane","hfield","sphere","capsule","ellipsoid","cylinder","box","mesh"];function Pe(e){const o=new e.MjVFS;let n=null,a=null,r=null,m=null,f=null;const c=t=>e.mjtObj[`mjOBJ_${t.toUpperCase()}`].value;function b(){for(const t of[m,f,r,a,n])t==null||t.delete();n=a=r=m=f=null}const u={addFile(t,s){try{o.deleteFile(t)}catch{}o.addBuffer(t,s)},compile(t){return b(),n=e.MjModel.from_xml_path(t,o),a=new e.MjData(n),r=new e.MjData(n),m=new e.DoubleBuffer(3*n.nv),f=new e.DoubleBuffer(3*n.nv),e.mj_forward(n,a),{nq:n.nq,nv:n.nv,nu:n.nu,ngeom:n.ngeom,neq:n.neq,timestep:n.opt.timestep}},id:(t,s)=>e.mj_name2id(n,c(t),s),name:(t,s)=>e.mj_id2name(n,c(t),s),get time(){return a.time},joint(t){const s=u.id("joint",t);if(s<0)throw new Error(`no joint ${t}`);return{id:s,qadr:n.jnt_qposadr[s],dadr:n.jnt_dofadr[s],range:[n.jnt_range[2*s],n.jnt_range[2*s+1]],limited:n.jnt_limited?!!n.jnt_limited[s]:n.jnt_range[2*s]<n.jnt_range[2*s+1]}},actuator(t){return u.id("actuator",t)},getQ:t=>t.map(s=>a.qpos[s]),setQ(t,s){t.forEach((i,l)=>{a.qpos[i]=s[l]}),e.mj_forward(n,a)},setCtrl(t,s){t.forEach((i,l)=>{a.ctrl[i]=s[l]})},getCtrl:t=>t.map(s=>a.ctrl[s]),resetKey(t){e.mj_resetDataKeyframe(n,a,t),e.mj_forward(n,a)},step(t=1){for(let s=0;s<t;s++)e.mj_step(n,a);return a.time},site(t){return{pos:Array.from(a.site_xpos.subarray(3*t,3*t+3)),quat:R(a.site_xmat,9*t)}},body(t){const s=a.xquat;return{pos:Array.from(a.xpos.subarray(3*t,3*t+3)),quat:[s[4*t+1],s[4*t+2],s[4*t+3],s[4*t]]}},setBody(t,s,i){const l=n.body_jntadr[t],d=n.jnt_qposadr[l],g=n.jnt_dofadr[l];[a.qpos[d],a.qpos[d+1],a.qpos[d+2]]=s,i&&([a.qpos[d+3],a.qpos[d+4],a.qpos[d+5],a.qpos[d+6]]=[i[3],i[0],i[1],i[2]]);for(let h=0;h<6;h++)a.qvel[g+h]=0;e.mj_forward(n,a)},bodyAabb(t,s=-1){const i=[1/0,1/0,1/0],l=[-1/0,-1/0,-1/0];for(let d=0;d<n.ngeom;d++)n.geom_bodyid[d]!==t||s>=0&&n.geom_group[d]!==s||j(d,i,l);return[i,l]},geomAabb(t){const s=[1/0,1/0,1/0],i=[-1/0,-1/0,-1/0];return j(t,s,i),[s,i]},geomsOf:t=>N(n.ngeom).filter(s=>n.geom_bodyid[s]===t),geomRgba:t=>x(t),bodyOfGeom:t=>n.geom_bodyid[t],rootOf:t=>n.body_rootid[t],ik(t,s,i,l,d,g=80){const h=n.nv;s.length,r.qpos.set(a.qpos),s.forEach((q,A)=>{d&&(r.qpos[q.qadr]=d[A])});const p=l?B(l):null;let w=1/0,_=null;for(let q=0;q<=g;q++){e.mj_kinematics(n,r),e.mj_comPos(n,r);const A=r.site_xpos.subarray(3*t,3*t+3),D=[i[0]-A[0],i[1]-A[1],i[2]-A[2]],Y=R(r.site_xmat,9*t),H=p?Re(p,Y):null,X=O(D)+(p?.02*2*Math.acos(Math.min(1,Math.abs(ze(p,Y)))):0);if(X<w&&(w=X,_=s.map(y=>r.qpos[y.qadr])),q===g||O(D)<1e-4&&(!H||O(H)<.001))break;e.mj_jacSite(n,r,m,f,t);const Ue=m.GetView(),We=f.GetView(),Ye=p?6:3,V=[],Q=[...D,...H||[]];for(let y=0;y<Ye;y++){const J=y<3?Ue:We,S=y%3;V.push(s.map(Ve=>J[S*h+Ve.dadr]*(y<3?1:.5))),y>=3&&(Q[y]*=.5)}const $=Ce(V,Q,.03),Xe=Math.min(1,.25/Math.max(...$.map(Math.abs),1e-9));s.forEach((y,J)=>{let S=r.qpos[y.qadr]+$[J]*Xe;y.limited&&(S=Math.min(Math.max(S,y.range[0]),y.range[1])),r.qpos[y.qadr]=S})}return{q:_,err:w}},contacts(){const t=[],s=a.contact;for(let i=0;i<a.ncon;i++){const l=s.get(i),d=l.frame;t.push([l.geom1,l.geom2,d[0],d[1],d[2],l.dist]),l.delete()}return s.delete(),t},weld(t,s,i){const l=u.id("equality",t);if(l<0)throw new Error(`no equality ${t}`);if(s){const d=u.body(n.eq_obj1id[l]),g=u.body(n.eq_obj2id[l]),h=l*(n.eq_data.length/n.neq);if(n.eq_type[l]===0){const p=i?Array.from(i):g.pos,w=_=>K(M(_.quat),[p[0]-_.pos[0],p[1]-_.pos[1],p[2]-_.pos[2]]);n.eq_data.set([...w(d),...w(g)],h)}else{const p=M(d.quat),w=K(p,[g.pos[0]-d.pos[0],g.pos[1]-d.pos[1],g.pos[2]-d.pos[2]]),_=P(p,g.quat);n.eq_data.set([0,0,0,...w,_[3],_[0],_[1],_[2],1],h)}}a.eq_active[l]=s?1:0},save(){return{time:a.time,qpos:Array.from(a.qpos),qvel:Array.from(a.qvel),ctrl:Array.from(a.ctrl),act:Array.from(a.act),eq:Array.from(a.eq_active),eqd:Array.from(n.eq_data)}},load(t){a.time=t.time,a.qpos.set(t.qpos),a.qvel.set(t.qvel),a.ctrl.set(t.ctrl),a.act.set(t.act),a.eq_active.set(t.eq),n.eq_data.set(t.eqd),e.mj_forward(n,a)},sceneGeoms(t=2){const s=[];for(let i=0;i<n.ngeom;i++){if(n.geom_group[i]>t)continue;const l=x(i);if(l[3]===0)continue;const d=Me[n.geom_type[i]],g={id:i,geom:d,rgba:l,size:Array.from(n.geom_size.subarray(3*i,3*i+3)),body:u.name("body",n.geom_bodyid[i])||"world"};if(d==="mesh"){const h=n.geom_dataid[i],p=n.mesh_vertadr[h],w=n.mesh_vertnum[h],_=n.mesh_faceadr[h],q=n.mesh_facenum[h];g.vert=new Float32Array(n.mesh_vert.subarray(3*p,3*(p+w))),g.face=new Uint32Array(n.mesh_face.subarray(3*_,3*(_+q)))}s.push(g)}return s},poses(t){const s=new Float32Array(7*t.length);return t.forEach((i,l)=>{s.set(a.geom_xpos.subarray(3*i,3*i+3),7*l),s.set(R(a.geom_xmat,9*i),7*l+3)}),s}};function x(t){const s=Array.from(n.geom_rgba.subarray(4*t,4*t+4)),i=n.geom_matid[t],l=s[0]===.5&&s[1]===.5&&s[2]===.5&&s[3]===1;return i>=0&&l?Array.from(n.mat_rgba.subarray(4*i,4*i+4)):s}function j(t,s,i){const l=n.geom_aabb.subarray(6*t,6*t+3),d=n.geom_aabb.subarray(6*t+3,6*t+6),g=a.geom_xpos.subarray(3*t,3*t+3),h=a.geom_xmat.subarray(9*t,9*t+9);for(let p=0;p<3;p++){const w=g[p]+h[3*p]*l[0]+h[3*p+1]*l[1]+h[3*p+2]*l[2],_=Math.abs(h[3*p])*d[0]+Math.abs(h[3*p+1])*d[1]+Math.abs(h[3*p+2])*d[2];s[p]=Math.min(s[p],w-_),i[p]=Math.max(i[p],w+_)}}return u}const N=e=>Array.from({length:e},(o,n)=>n),O=e=>Math.hypot(...e),ze=(e,o)=>e[0]*o[0]+e[1]*o[1]+e[2]*o[2]+e[3]*o[3],B=e=>{const o=O(e);return e.map(n=>n/o)},M=e=>[-e[0],-e[1],-e[2],e[3]];function P(e,o){return[e[3]*o[0]+e[0]*o[3]+e[1]*o[2]-e[2]*o[1],e[3]*o[1]-e[0]*o[2]+e[1]*o[3]+e[2]*o[0],e[3]*o[2]+e[0]*o[1]-e[1]*o[0]+e[2]*o[3],e[3]*o[3]-e[0]*o[0]-e[1]*o[1]-e[2]*o[2]]}const K=(e,o)=>P(P(e,[...o,0]),M(e)).slice(0,3);function Re(e,o){let n=P(e,M(o));n[3]<0&&(n=n.map(m=>-m));const a=Math.hypot(n[0],n[1],n[2]);if(a<1e-9)return[0,0,0];const r=2*Math.atan2(a,n[3]);return[n[0]/a*r,n[1]/a*r,n[2]/a*r]}function R(e,o=0){const[n,a,r,m,f,c,b,u,x]=[e[o],e[o+1],e[o+2],e[o+3],e[o+4],e[o+5],e[o+6],e[o+7],e[o+8]],j=n+f+x;let t;if(j>0){const s=Math.sqrt(j+1)*2;t=[(u-c)/s,(r-b)/s,(m-a)/s,s/4]}else if(n>f&&n>x){const s=Math.sqrt(1+n-f-x)*2;t=[s/4,(a+m)/s,(r+b)/s,(u-c)/s]}else if(f>x){const s=Math.sqrt(1+f-n-x)*2;t=[(a+m)/s,s/4,(c+u)/s,(r-b)/s]}else{const s=Math.sqrt(1+x-n-f)*2;t=[(r+b)/s,(c+u)/s,s/4,(m-a)/s]}return B(t)}function Ce(e,o,n){const a=e.length,r=e[0].length,m=N(a).map(c=>N(a).map(b=>e[c].reduce((u,x,j)=>u+x*e[b][j],0)+(c===b?n*n:0))),f=Le(m,o.slice());return N(r).map(c=>N(a).reduce((b,u)=>b+e[u][c]*f[u],0))}function Le(e,o){const n=o.length;for(let r=0;r<n;r++){let m=r;for(let f=r+1;f<n;f++)Math.abs(e[f][r])>Math.abs(e[m][r])&&(m=f);[e[r],e[m]]=[e[m],e[r]],[o[r],o[m]]=[o[m],o[r]];for(let f=r+1;f<n;f++){const c=e[f][r]/e[r][r];for(let b=r;b<n;b++)e[f][b]-=c*e[r][b];o[f]-=c*o[r]}}const a=new Array(n).fill(0);for(let r=n-1;r>=0;r--)a[r]=(o[r]-e[r].slice(r+1).reduce((m,f,c)=>m+f*a[r+1+c],0))/e[r][r];return a}const G="/agentic-tutorial/",Ie="https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/mujoco.js",Fe="https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs",De=Object.assign({"../code/agentic_policies/__init__.py":Z,"../code/agentic_policies/arm/__init__.py":ee,"../code/agentic_policies/arm/assets/mujoco/agilex_piper/README.md":ne,"../code/agentic_policies/arm/assets/mujoco/aloha/README.md":te,"../code/agentic_policies/arm/assets/mujoco/franka_emika_panda/README.md":oe,"../code/agentic_policies/arm/assets/mujoco/i2rt_yam/README.md":se,"../code/agentic_policies/arm/assets/mujoco/stanford_tidybot/README.md":ae,"../code/agentic_policies/arm/assets/mujoco/unitree_g1/README.md":re,"../code/agentic_policies/arm/errors.py":ie,"../code/agentic_policies/arm/human.py":le,"../code/agentic_policies/arm/llm/__init__.py":de,"../code/agentic_policies/arm/llm/client.py":me,"../code/agentic_policies/arm/policies/__init__.py":fe,"../code/agentic_policies/arm/policies/agentic.py":pe,"../code/agentic_policies/arm/policies/base.py":ce,"../code/agentic_policies/arm/policies/scripted.py":he,"../code/agentic_policies/arm/run.py":_e,"../code/agentic_policies/arm/session.py":ue,"../code/agentic_policies/arm/sim/__init__.py":ge,"../code/agentic_policies/arm/sim/embodiments.py":be,"../code/agentic_policies/arm/sim/host.py":ye,"../code/agentic_policies/arm/sim/kitchen.py":we,"../code/agentic_policies/arm/sim/robot_api.py":ke,"../code/agentic_policies/arm/sim/robot_doc.py":ve,"../code/agentic_policies/arm/sim/sandbox.py":xe,"../code/agentic_policies/arm/sim/scenes.py":je,"../code/agentic_policies/arm/sim/tasks.py":qe,"../code/agentic_policies/arm/sim/world.py":Ne,"../code/agentic_policies/cli.py":Te,"../code/agentic_policies/models.py":Ee,"../code/agentic_policies/policy.py":Ae,"../code/agentic_policies/pusht.py":Se,"../code/agentic_policies/tools.py":Oe});let v=null,U=Promise.resolve(),T=null,k=null,He=0;const C=new Map,L=e=>postMessage({type:"status",state:"thinking",detail:e});self.llm=e=>new Promise((o,n)=>{const a=++He;C.set(a,{resolve:o,reject:n}),postMessage({type:"llm",id:a,body:e})}),self.checkFlags=()=>k?(Atomics.load(k,0)?1:0)|(Atomics.exchange(k,1,0)?2:0):0;let E=0,I=0;function Je(e){const o=performance.now();if(!E){E=o,I=e;return}const n=E+(e-I)*1e3-o;if(n>0)if(k)Atomics.wait(k,2,0,n);else{const a=o+n;for(;performance.now()<a;);}else n<-500&&(E=o,I=e)}function Be(e){const o=e.toJs({dict_converter:Object.fromEntries,create_pyproxies:!1});e.destroy(),o.type==="frame"?(Je(o.t),postMessage(o,[o.poses.buffer])):(o.type==="scene"&&(E=0),postMessage(o))}const F=new Set;let z=null;async function Ke(e,o){if(F.has(o))return;const n=await(await fetch(`${G}mujoco/${o}/SOURCE.json`)).json();await Promise.all(n.files.map(async a=>{const r=await fetch(`${G}mujoco/${o}/${a}`);a.endsWith(".xml")?(v.FS.mkdirTree(`/mujoco/${o}`),v.FS.writeFile(`/mujoco/${o}/${a}`,await r.text())):/\.(stl|obj|msh|png)$/.test(a)&&e.addFile(`robots/${o}/${a}`,new Uint8Array(await r.arrayBuffer()))})),F.add(o)}async function W(e){const o=z.embodiments.find(n=>n.name===e)||z.embodiments[0];o.robots.some(n=>!F.has(n))&&L(`loading the ${o.label}…`);for(const n of o.robots)await Ke(self.simHost,n)}async function Ge(e){e.flags&&(k=new Int32Array(e.flags)),L("loading the simulator…");const[{default:o},{loadPyodide:n}]=await Promise.all([import(Ie),import(Fe)]),[a,r]=await Promise.all([o(),n()]);v=r,self.simHost=Pe(a),L("loading Python…"),await v.loadPackage(["numpy"]);for(const[m,f]of Object.entries(De)){const c="/home/pyodide/"+m.slice(m.lastIndexOf("agentic_policies/"));v.FS.mkdirTree(c.slice(0,c.lastIndexOf("/"))),v.FS.writeFile(c,f)}v.setStdout({batched:m=>console.log(m)}),v.setStderr({batched:m=>console.warn(m)}),self.emitToPage=Be,await v.runPythonAsync(`import sys; sys.path.insert(0, '/home/pyodide')
-from agentic_policies.arm.session import Session`),T=v.globals.get("Session")(self.emitToPage),z=T.config().toJs({dict_converter:Object.fromEntries}),await W(e.embodiment||"panda"),postMessage({type:"config",config:z}),T.build(e.embodiment||"panda",e.scene||"cubes")}onmessage=({data:e})=>{if(e.type==="init"){Ge(e).catch(o=>postMessage({type:"status",state:"error",detail:`could not start: ${o.message||o}`}));return}if(e.type==="llm_reply"){const o=C.get(e.id);C.delete(e.id),e.error?o==null||o.reject(new Error(e.error)):o==null||o.resolve(e.text);return}T&&(k&&e.type==="stop"&&Atomics.store(k,0,1),k&&e.type==="interrupt"&&Atomics.store(k,1,1),k&&e.type==="start"&&Atomics.store(k,0,0),U=U.then(async()=>{e.type==="reset"&&await W(e.embodiment),T.receive(v.toPy(e))}).catch(o=>postMessage({type:"status",state:"error",detail:String(o.message||o)})))}})();
+`;const Oe=["plane","hfield","sphere","capsule","ellipsoid","cylinder","box","mesh"];function Me(e){const o=new e.MjVFS;let n=null,a=null,r=null,l=null,f=null;const c=t=>e.mjtObj[`mjOBJ_${t.toUpperCase()}`].value;function b(){for(const t of[l,f,r,a,n])t==null||t.delete();n=a=r=l=f=null}const u={addFile(t,s){try{o.deleteFile(t)}catch{}o.addBuffer(t,s)},compile(t){return b(),n=e.MjModel.from_xml_path(t,o),a=new e.MjData(n),r=new e.MjData(n),l=new e.DoubleBuffer(3*n.nv),f=new e.DoubleBuffer(3*n.nv),e.mj_forward(n,a),{nq:n.nq,nv:n.nv,nu:n.nu,ngeom:n.ngeom,neq:n.neq,timestep:n.opt.timestep}},id:(t,s)=>e.mj_name2id(n,c(t),s),name:(t,s)=>e.mj_id2name(n,c(t),s),get time(){return a.time},joint(t){const s=u.id("joint",t);if(s<0)throw new Error(`no joint ${t}`);return{id:s,qadr:n.jnt_qposadr[s],dadr:n.jnt_dofadr[s],range:[n.jnt_range[2*s],n.jnt_range[2*s+1]],limited:n.jnt_limited?!!n.jnt_limited[s]:n.jnt_range[2*s]<n.jnt_range[2*s+1]}},actuator(t){return u.id("actuator",t)},getQ:t=>t.map(s=>a.qpos[s]),setQ(t,s){t.forEach((i,d)=>{a.qpos[i]=s[d]}),e.mj_forward(n,a)},setCtrl(t,s){t.forEach((i,d)=>{a.ctrl[i]=s[d]})},getCtrl:t=>t.map(s=>a.ctrl[s]),resetKey(t){e.mj_resetDataKeyframe(n,a,t),e.mj_forward(n,a)},step(t=1){for(let s=0;s<t;s++)e.mj_step(n,a);return a.time},site(t){return{pos:Array.from(a.site_xpos.subarray(3*t,3*t+3)),quat:C(a.site_xmat,9*t)}},body(t){const s=a.xquat;return{pos:Array.from(a.xpos.subarray(3*t,3*t+3)),quat:[s[4*t+1],s[4*t+2],s[4*t+3],s[4*t]]}},setBody(t,s,i){const d=n.body_jntadr[t],m=n.jnt_qposadr[d],g=n.jnt_dofadr[d];[a.qpos[m],a.qpos[m+1],a.qpos[m+2]]=s,i&&([a.qpos[m+3],a.qpos[m+4],a.qpos[m+5],a.qpos[m+6]]=[i[3],i[0],i[1],i[2]]);for(let h=0;h<6;h++)a.qvel[g+h]=0;e.mj_forward(n,a)},bodyAabb(t,s=-1){const i=[1/0,1/0,1/0],d=[-1/0,-1/0,-1/0];for(let m=0;m<n.ngeom;m++)n.geom_bodyid[m]!==t||s>=0&&n.geom_group[m]!==s||j(m,i,d);return[i,d]},geomAabb(t){const s=[1/0,1/0,1/0],i=[-1/0,-1/0,-1/0];return j(t,s,i),[s,i]},geomsOf:t=>N(n.ngeom).filter(s=>n.geom_bodyid[s]===t),geomRgba:t=>x(t),bodyOfGeom:t=>n.geom_bodyid[t],rootOf:t=>n.body_rootid[t],ik(t,s,i,d,m,g=80){const h=n.nv;s.length,r.qpos.set(a.qpos),s.forEach((q,A)=>{m&&(r.qpos[q.qadr]=m[A])});const p=d?B(d):null;let w=1/0,_=null;for(let q=0;q<=g;q++){e.mj_kinematics(n,r),e.mj_comPos(n,r);const A=r.site_xpos.subarray(3*t,3*t+3),D=[i[0]-A[0],i[1]-A[1],i[2]-A[2]],W=C(r.site_xmat,9*t),H=p?ze(p,W):null,Y=O(D)+(p?.02*2*Math.acos(Math.min(1,Math.abs(Pe(p,W)))):0);if(Y<w&&(w=Y,_=s.map(y=>r.qpos[y.qadr])),q===g||O(D)<1e-4&&(!H||O(H)<.001))break;e.mj_jacSite(n,r,l,f,t);const We=l.GetView(),Ye=f.GetView(),Xe=p?6:3,X=[],V=[...D,...H||[]];for(let y=0;y<Xe;y++){const J=y<3?We:Ye,S=y%3;X.push(s.map(Qe=>J[S*h+Qe.dadr]*(y<3?1:.5))),y>=3&&(V[y]*=.5)}const Q=Ce(X,V,.03),Ve=Math.min(1,.25/Math.max(...Q.map(Math.abs),1e-9));s.forEach((y,J)=>{let S=r.qpos[y.qadr]+Q[J]*Ve;y.limited&&(S=Math.min(Math.max(S,y.range[0]),y.range[1])),r.qpos[y.qadr]=S})}return{q:_,err:w}},contacts(){const t=[],s=a.contact;for(let i=0;i<a.ncon;i++){const d=s.get(i),m=d.frame;t.push([d.geom1,d.geom2,m[0],m[1],m[2],d.dist]),d.delete()}return s.delete(),t},weld(t,s,i){const d=u.id("equality",t);if(d<0)throw new Error(`no equality ${t}`);if(s){const m=u.body(n.eq_obj1id[d]),g=u.body(n.eq_obj2id[d]),h=d*(n.eq_data.length/n.neq);if(n.eq_type[d]===0){const p=i?Array.from(i):g.pos,w=_=>K(M(_.quat),[p[0]-_.pos[0],p[1]-_.pos[1],p[2]-_.pos[2]]);n.eq_data.set([...w(m),...w(g)],h)}else{const p=M(m.quat),w=K(p,[g.pos[0]-m.pos[0],g.pos[1]-m.pos[1],g.pos[2]-m.pos[2]]),_=P(p,g.quat);n.eq_data.set([0,0,0,...w,_[3],_[0],_[1],_[2],1],h)}}a.eq_active[d]=s?1:0},save(){return{time:a.time,qpos:Array.from(a.qpos),qvel:Array.from(a.qvel),ctrl:Array.from(a.ctrl),act:Array.from(a.act),eq:Array.from(a.eq_active),eqd:Array.from(n.eq_data)}},load(t){a.time=t.time,a.qpos.set(t.qpos),a.qvel.set(t.qvel),a.ctrl.set(t.ctrl),a.act.set(t.act),a.eq_active.set(t.eq),n.eq_data.set(t.eqd),e.mj_forward(n,a)},sceneGeoms(t=2){const s=[];for(let i=0;i<n.ngeom;i++){if(n.geom_group[i]>t)continue;const d=x(i);if(d[3]===0)continue;const m=Oe[n.geom_type[i]],g={id:i,geom:m,rgba:d,size:Array.from(n.geom_size.subarray(3*i,3*i+3)),body:u.name("body",n.geom_bodyid[i])||"world"};if(m==="mesh"){const h=n.geom_dataid[i],p=n.mesh_vertadr[h],w=n.mesh_vertnum[h],_=n.mesh_faceadr[h],q=n.mesh_facenum[h];g.vert=new Float32Array(n.mesh_vert.subarray(3*p,3*(p+w))),g.face=new Uint32Array(n.mesh_face.subarray(3*_,3*(_+q)))}s.push(g)}return s},poses(t){const s=new Float32Array(7*t.length);return t.forEach((i,d)=>{s.set(a.geom_xpos.subarray(3*i,3*i+3),7*d),s.set(C(a.geom_xmat,9*i),7*d+3)}),s}};function x(t){const s=Array.from(n.geom_rgba.subarray(4*t,4*t+4)),i=n.geom_matid[t],d=s[0]===.5&&s[1]===.5&&s[2]===.5&&s[3]===1;return i>=0&&d?Array.from(n.mat_rgba.subarray(4*i,4*i+4)):s}function j(t,s,i){const d=n.geom_aabb.subarray(6*t,6*t+3),m=n.geom_aabb.subarray(6*t+3,6*t+6),g=a.geom_xpos.subarray(3*t,3*t+3),h=a.geom_xmat.subarray(9*t,9*t+9);for(let p=0;p<3;p++){const w=g[p]+h[3*p]*d[0]+h[3*p+1]*d[1]+h[3*p+2]*d[2],_=Math.abs(h[3*p])*m[0]+Math.abs(h[3*p+1])*m[1]+Math.abs(h[3*p+2])*m[2];s[p]=Math.min(s[p],w-_),i[p]=Math.max(i[p],w+_)}}return u}const N=e=>Array.from({length:e},(o,n)=>n),O=e=>Math.hypot(...e),Pe=(e,o)=>e[0]*o[0]+e[1]*o[1]+e[2]*o[2]+e[3]*o[3],B=e=>{const o=O(e);return e.map(n=>n/o)},M=e=>[-e[0],-e[1],-e[2],e[3]];function P(e,o){return[e[3]*o[0]+e[0]*o[3]+e[1]*o[2]-e[2]*o[1],e[3]*o[1]-e[0]*o[2]+e[1]*o[3]+e[2]*o[0],e[3]*o[2]+e[0]*o[1]-e[1]*o[0]+e[2]*o[3],e[3]*o[3]-e[0]*o[0]-e[1]*o[1]-e[2]*o[2]]}const K=(e,o)=>P(P(e,[...o,0]),M(e)).slice(0,3);function ze(e,o){let n=P(e,M(o));n[3]<0&&(n=n.map(l=>-l));const a=Math.hypot(n[0],n[1],n[2]);if(a<1e-9)return[0,0,0];const r=2*Math.atan2(a,n[3]);return[n[0]/a*r,n[1]/a*r,n[2]/a*r]}function C(e,o=0){const[n,a,r,l,f,c,b,u,x]=[e[o],e[o+1],e[o+2],e[o+3],e[o+4],e[o+5],e[o+6],e[o+7],e[o+8]],j=n+f+x;let t;if(j>0){const s=Math.sqrt(j+1)*2;t=[(u-c)/s,(r-b)/s,(l-a)/s,s/4]}else if(n>f&&n>x){const s=Math.sqrt(1+n-f-x)*2;t=[s/4,(a+l)/s,(r+b)/s,(u-c)/s]}else if(f>x){const s=Math.sqrt(1+f-n-x)*2;t=[(a+l)/s,s/4,(c+u)/s,(r-b)/s]}else{const s=Math.sqrt(1+x-n-f)*2;t=[(r+b)/s,(c+u)/s,s/4,(l-a)/s]}return B(t)}function Ce(e,o,n){const a=e.length,r=e[0].length,l=N(a).map(c=>N(a).map(b=>e[c].reduce((u,x,j)=>u+x*e[b][j],0)+(c===b?n*n:0))),f=Re(l,o.slice());return N(r).map(c=>N(a).reduce((b,u)=>b+e[u][c]*f[u],0))}function Re(e,o){const n=o.length;for(let r=0;r<n;r++){let l=r;for(let f=r+1;f<n;f++)Math.abs(e[f][r])>Math.abs(e[l][r])&&(l=f);[e[r],e[l]]=[e[l],e[r]],[o[r],o[l]]=[o[l],o[r]];for(let f=r+1;f<n;f++){const c=e[f][r]/e[r][r];for(let b=r;b<n;b++)e[f][b]-=c*e[r][b];o[f]-=c*o[r]}}const a=new Array(n).fill(0);for(let r=n-1;r>=0;r--)a[r]=(o[r]-e[r].slice(r+1).reduce((l,f,c)=>l+f*a[r+1+c],0))/e[r][r];return a}const Le="/",Ie="https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/mujoco.js",Fe="https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs",De=Object.assign({"../code/agentic_policies/__init__.py":$,"../code/agentic_policies/arm/__init__.py":Z,"../code/agentic_policies/arm/assets/mujoco/agilex_piper/README.md":ee,"../code/agentic_policies/arm/assets/mujoco/aloha/README.md":ne,"../code/agentic_policies/arm/assets/mujoco/franka_emika_panda/README.md":te,"../code/agentic_policies/arm/assets/mujoco/i2rt_yam/README.md":oe,"../code/agentic_policies/arm/assets/mujoco/stanford_tidybot/README.md":se,"../code/agentic_policies/arm/assets/mujoco/unitree_g1/README.md":ae,"../code/agentic_policies/arm/errors.py":re,"../code/agentic_policies/arm/human.py":ie,"../code/agentic_policies/arm/llm/__init__.py":le,"../code/agentic_policies/arm/llm/client.py":de,"../code/agentic_policies/arm/policies/__init__.py":me,"../code/agentic_policies/arm/policies/agentic.py":fe,"../code/agentic_policies/arm/policies/base.py":pe,"../code/agentic_policies/arm/policies/scripted.py":ce,"../code/agentic_policies/arm/run.py":he,"../code/agentic_policies/arm/session.py":_e,"../code/agentic_policies/arm/sim/__init__.py":ue,"../code/agentic_policies/arm/sim/embodiments.py":ge,"../code/agentic_policies/arm/sim/host.py":be,"../code/agentic_policies/arm/sim/kitchen.py":ye,"../code/agentic_policies/arm/sim/robot_api.py":we,"../code/agentic_policies/arm/sim/robot_doc.py":ke,"../code/agentic_policies/arm/sim/sandbox.py":ve,"../code/agentic_policies/arm/sim/scenes.py":xe,"../code/agentic_policies/arm/sim/tasks.py":je,"../code/agentic_policies/arm/sim/world.py":qe,"../code/agentic_policies/cli.py":Ne,"../code/agentic_policies/models.py":Te,"../code/agentic_policies/policy.py":Ee,"../code/agentic_policies/pusht.py":Ae,"../code/agentic_policies/tools.py":Se});let v=null,G=Promise.resolve(),T=null,k=null,He=0;const R=new Map,L=e=>postMessage({type:"status",state:"thinking",detail:e});self.llm=e=>new Promise((o,n)=>{const a=++He;R.set(a,{resolve:o,reject:n}),postMessage({type:"llm",id:a,body:e})}),self.checkFlags=()=>k?(Atomics.load(k,0)?1:0)|(Atomics.exchange(k,1,0)?2:0):0,self.clearInterrupt=()=>{k&&Atomics.store(k,1,0)};let E=0,I=0;function Je(e){const o=performance.now();if(!E){E=o,I=e;return}const n=E+(e-I)*1e3-o;if(n>0)if(k)Atomics.wait(k,2,0,n);else{const a=o+n;for(;performance.now()<a;);}else n<-500&&(E=o,I=e)}function Be(e){const o=e.toJs({dict_converter:Object.fromEntries,create_pyproxies:!1});e.destroy(),o.type==="frame"?(Je(o.t),postMessage(o,[o.poses.buffer])):(o.type==="scene"&&(E=0),postMessage(o))}const F=new Set;let z=null;async function Ke(e,o){if(F.has(o))return;const n=async r=>{const l=await fetch(`${Le}mujoco/${o}/${r}`);if(!l.ok)throw new Error(`couldn't download ${o}/${r} (${l.status}). Check the connection and reload the page.`);return l},a=await(await n("SOURCE.json")).json();await Promise.all(a.files.map(async r=>{const l=await n(r);r.endsWith(".xml")?(v.FS.mkdirTree(`/mujoco/${o}`),v.FS.writeFile(`/mujoco/${o}/${r}`,await l.text())):/\.(stl|obj|msh|png)$/.test(r)&&e.addFile(`robots/${o}/${r}`,new Uint8Array(await l.arrayBuffer()))})),F.add(o)}async function U(e){const o=z.embodiments.find(n=>n.name===e)||z.embodiments[0];o.robots.some(n=>!F.has(n))&&L(`loading the ${o.label}…`);for(const n of o.robots)await Ke(self.simHost,n)}async function Ge(e){e.flags&&(k=new Int32Array(e.flags)),L("loading the simulator…");const[{default:o},{loadPyodide:n}]=await Promise.all([import(Ie),import(Fe)]),[a,r]=await Promise.all([o(),n()]);v=r,self.simHost=Me(a),L("loading Python…"),await v.loadPackage(["numpy"]);for(const[l,f]of Object.entries(De)){const c="/home/pyodide/"+l.slice(l.lastIndexOf("agentic_policies/"));v.FS.mkdirTree(c.slice(0,c.lastIndexOf("/"))),v.FS.writeFile(c,f)}v.setStdout({batched:l=>console.log(l)}),v.setStderr({batched:l=>console.warn(l)}),self.emitToPage=Be,await v.runPythonAsync(`import sys; sys.path.insert(0, '/home/pyodide')
+from agentic_policies.arm.session import Session`),T=v.globals.get("Session")(self.emitToPage),z=T.config().toJs({dict_converter:Object.fromEntries}),await U(e.embodiment||"panda"),postMessage({type:"config",config:z}),T.build(e.embodiment||"panda",e.scene||"cubes")}function Ue(e){const o=String(e.message||e),n=o.trimEnd().split(`
+`);return o.startsWith("Traceback")?n.slice(n.findLastIndex(a=>/^\s/.test(a))+1).join(" "):o}onmessage=({data:e})=>{if(e.type==="init"){Ge(e).catch(o=>postMessage({type:"status",state:"error",startup:!0,detail:`could not start: ${Ue(o)}`}));return}if(e.type==="llm_reply"){const o=R.get(e.id);R.delete(e.id),e.error?o==null||o.reject(new Error(e.error)):o==null||o.resolve(e.text);return}T&&(k&&e.type==="stop"&&Atomics.store(k,0,1),k&&e.type==="start"&&Atomics.store(k,0,0),G=G.then(async()=>{e.type==="reset"&&await U(e.embodiment),T.receive(v.toPy(e))}).catch(o=>postMessage({type:"status",state:"error",detail:String(o.message||o)})))}})();

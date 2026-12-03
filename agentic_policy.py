@@ -1,5 +1,5 @@
 """Agentic policies on Push-T: Steps 1 to 6 of the tutorial, the paper's code in one script.
-https://collab.me.vt.edu/agentic-tutorial/tutorial/
+https://agenticpolicies.org/tutorial/
 
 Setup (Python 3.12):
     pip install gym-pusht==0.1.8 imageio==2.38.2
