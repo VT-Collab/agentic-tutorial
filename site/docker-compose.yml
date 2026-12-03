@@ -8,6 +8,7 @@ services:
       - ./frontend:/app
       - /app/node_modules
       - ../code:/code:ro      # the package: the showcase's Python and robot files (/app/../../code)
+      - ../agentic_policy.py:/agentic_policy.py:ro      # the tutorial's download link
     ports:
       - "5173:5173"
 

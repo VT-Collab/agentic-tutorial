@@ -1,0 +1,1 @@
+import"./modulepreload-polyfill-B5Qt9EMX.js";const t=document.querySelector(".cite .copy");t.onclick=async()=>{try{await navigator.clipboard.writeText(document.getElementById("bibtex").textContent),t.textContent="Copied"}catch{t.textContent="Copy failed"}setTimeout(()=>{t.textContent="Copy"},1400)};

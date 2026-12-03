@@ -1,4 +1,4 @@
-import{o as Sn,a as eo,g as gc,c as vc,s as xc}from"./models-BnEybzXo.js";/**
+import"./modulepreload-polyfill-B5Qt9EMX.js";import{o as Sn,a as eo,g as gc,c as vc,s as xc}from"./models-B1iFpbWr.js";/**
  * @license
  * Copyright 2010-2024 Three.js Authors
  * SPDX-License-Identifier: MIT

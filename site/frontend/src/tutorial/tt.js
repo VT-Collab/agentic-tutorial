@@ -14,6 +14,7 @@ import { MODELS } from "./models_config.js";
 import pushtSrc from "./pusht.py?raw";
 import runtimeSrc from "./runtime.py?raw";
 import { buildScript } from "./script.js";
+import scriptUrl from "@script?url";
 
 const COLAB_URL = "";      // the Colab version of this notebook, once it is public
 const STAND_IN = "stand-in";
@@ -538,6 +539,8 @@ function copyButton(button, getText) {
     setTimeout(() => { button.textContent = "Copy"; }, 1400);
   };
 }
+
+$("script-dl").href = scriptUrl;     // the repo's agentic_policy.py, served with the page
 
 // Code shown on the page that isn't a cell: the pseudocode and the full sources
 for (const pre of document.querySelectorAll("pre.pseudo, #runtime-src, #pusht-src")) {

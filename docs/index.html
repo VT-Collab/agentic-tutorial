@@ -23,7 +23,9 @@
   <meta name="twitter:description" content="Learn to build agentic policies: off-the-shelf language and vision-language models that control robots by calling tools. Free and hands-on, in your browser." />
   <meta name="twitter:image" content="https://agenticpolicies.org/img/preview.png" />
   <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "name": "Agentic Policies", "url": "https://agenticpolicies.org/", "publisher": [{"@type": "ResearchOrganization", "name": "Collaborative Robotics Lab (Collab), Virginia Tech", "url": "https://collab.me.vt.edu"}, {"@type": "ResearchOrganization", "name": "Thinking Embodied Agents Lab (TEA Lab)", "url": "https://tealab.ai"}]}, {"@type": "LearningResource", "name": "Agentic Policies: A Tutorial", "url": "https://agenticpolicies.org/", "image": "https://agenticpolicies.org/img/preview.png", "learningResourceType": "Tutorial", "inLanguage": "en", "isAccessibleForFree": true, "keywords": "agentic policy, agentic policies, LLM robot control, vision-language model robot control, VLM robotics, tool calling, LLM agents for robotics, robot manipulation, Push-T, MuJoCo, robotics tutorial", "author": [{"@type": "Person", "name": "Benjamin A. Christie", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Simon Stepputtis", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Dylan P. Losey", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}], "provider": [{"@type": "ResearchOrganization", "name": "Collaborative Robotics Lab (Collab), Virginia Tech", "url": "https://collab.me.vt.edu"}, {"@type": "ResearchOrganization", "name": "Thinking Embodied Agents Lab (TEA Lab)", "url": "https://tealab.ai"}], "funder": {"@type": "Organization", "name": "U.S. National Science Foundation"}, "teaches": ["How agentic policies control robots with off-the-shelf language and vision-language models", "Designing tools, prompts and runtimes for LLM robot control", "Grounding, learning (memory) and safety for agentic robot policies"], "hasPart": [{"@type": "LearningResource", "name": "Tutorial: Build an Agentic Policy", "url": "https://agenticpolicies.org/tutorial/"}, {"@type": "WebApplication", "name": "Agentic Policies Showcase", "url": "https://agenticpolicies.org/showcase/"}]}, {"@type": "SoftwareSourceCode", "name": "agentic-policies", "codeRepository": "https://github.com/VT-Collab/agentic-tutorial", "programmingLanguage": "Python", "description": "The agentic loop, the paper's Push-T example, and agentic policies on robots in MuJoCo.", "author": [{"@type": "Person", "name": "Benjamin A. Christie", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Simon Stepputtis", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}, {"@type": "Person", "name": "Dylan P. Losey", "affiliation": {"@type": "CollegeOrUniversity", "name": "Virginia Tech"}}]}]}</script>
-  <link rel="stylesheet" crossorigin href="/assets/home-6sVVq3i9.css">
+  <script type="module" crossorigin src="/assets/home-uSiRx2sA.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/modulepreload-polyfill-B5Qt9EMX.js">
+  <link rel="stylesheet" crossorigin href="/assets/home-Dkxl7xbV.css">
 </head>
 <body>
   <header class="hero">
@@ -56,7 +58,7 @@
           <p>The paper's agentic policy on arms, a humanoid and a mobile robot in MuJoCo. See its tools, let it save skills, and correct it.</p>
         </div>
       </a>
-      <a class="card" href="https://github.com/VT-Collab/agentic-tutorial/tree/main/code">
+      <a class="card" href="https://github.com/VT-Collab/agentic-tutorial/blob/main/agentic_policy.py">
         <div class="pic term"><pre><span class="p">$</span> agentic-policies pusht --seed 0
 Ended by the model.
 Goal coverage 0.98.
@@ -65,7 +67,7 @@ done
 relations: ..., on(red cube, green cube)</pre></div>
         <div class="body">
           <h2>Github</h2>
-          <p>A Python package with the agentic loop, Push-T and the arm. Use your own models and robots.</p>
+          <p>The paper's Push-T agentic policy as one Python script, the code that produced its results.</p>
         </div>
       </a>
     </div>
@@ -80,6 +82,19 @@ This tutorial is intended to guide designers who want to build their own agentic
 Once the minimal implementation is complete, we outline three central challenges for more complex agentic policies: (1) how the model is grounded in the physical world, (2) how the policy continues to learn over time without retraining the model, and (3) how designers can improve the safety of these black-box systems.
 For each challenge we show where the agentic policy can fall short, extend our Push-T code, and lay out the design decisions and the tensions that remain unresolved.
       </p>
+    </section>
+
+    <section class="about cite">
+      <h2>Citation</h2>
+      <div class="copyable">
+        <button class="copy" type="button">Copy</button>
+        <pre id="bibtex">@article{christie2026agentic,
+  title   = {Agentic Policies: A Tutorial},
+  author  = {Christie, Benjamin A. and Stepputtis, Simon and Losey, Dylan P.},
+  journal = {arXiv preprint},
+  year    = {2026}
+}</pre>
+      </div>
     </section>
   </main>
 
