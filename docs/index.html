@@ -82,7 +82,7 @@ Unfortunately, embodied robot data is more scarce and expensive than language an
 The model is never trained on the robot or task. Instead, the model leverages its common-sense reasoning capabilities in a closed loop: it decides what to sense or how to move, observes the result, and decides again.
 This tutorial is intended to guide designers who want to build their own agentic policies. We begin by formalizing an agentic policy and the loop that it runs. We then identify what the designer must provide: the model, and a harness made of the tools, the prompt, and the runtime. 
 Once the minimal implementation is complete, we outline three central challenges for more complex agentic policies: (1) how the model is grounded in the physical world, (2) how the policy continues to learn over time without retraining the model, and (3) how designers can improve the safety of these black-box systems.
-For each challenge we show where the agentic policy can fall short, extend our Push-T code, and lay out the design decisions and the tensions that remain unresolved.
+For each challenge we show where the agentic policy can fall short, extend our code, and lay out the design decisions and the tensions that remain unresolved.
       </p>
     </section>
 
