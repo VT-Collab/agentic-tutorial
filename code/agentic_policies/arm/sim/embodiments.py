@@ -101,7 +101,7 @@ def _aloha(side: str, robot: int, home=None) -> Arm:
                finger_closed=0.002, max_width=0.074, home=home)
 
 
-# tool point 0.2-0.25 m from the base toward the table centre, 0.15-0.18 m up, pointing down (IK, random starts)
+# tool point 0.2-0.25 m from the base toward the table center, 0.15-0.18 m up, pointing down (IK, random starts)
 def _g1(side: str) -> Arm:
     s = 1 if side == "left" else -1
     hand = ["thumb_0", "thumb_1", "thumb_2", "middle_0", "middle_1", "index_0", "index_1"]

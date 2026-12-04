@@ -24,9 +24,9 @@ SEED = 0    # fixes the initial block pose and the model's sampling
 sim = gym.make("gym_pusht/PushT-v0").unwrapped
 sim.reset(seed=SEED)       # start the episode
 frames = [sim.render()]    # one frame per control step, saved as a GIF
-COM = (0, 45)              # block's centre of mass, block frame (px)
+COM = (0, 45)              # block's center of mass, block frame (px)
 
-# A point of the block in the arena (px): by default its centre of mass.
+# A point of the block in the arena (px): by default its center of mass.
 def block(point=COM):
     return np.array(sim.block.local_to_world(point))
 
@@ -82,7 +82,7 @@ TOL = 4    # tolerance on position error (px) and angle error (deg)
 # text. A helper, not a tool in T.
 def observe():
     goal = sim.get_goal_pose_body(sim.goal_pose)   # the block at the goal
-    dx, dy = goal.local_to_world(COM) - block()    # at the centre of mass
+    dx, dy = goal.local_to_world(COM) - block()    # at the center of mass
     deg = np.degrees(goal.angle - sim.block.angle)
     deg = (deg + 180) % 360 - 180                  # wrap to [-180, 180)
     position, angle = round(np.hypot(dx, dy)), round(abs(deg))

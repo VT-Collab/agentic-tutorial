@@ -48,7 +48,7 @@ RHO_REPORT = (
     "facts and the record.")
 PAPER_SAMPLING = dict(max_tokens=64, temperature=0.7, top_p=0.8)     # the paper's pi
 TOL = 4               # tolerance on position error (px) and angle error (deg)
-COM = (0, 45)         # block's centre of mass, block frame (px)
+COM = (0, 45)         # block's center of mass, block frame (px)
 KEEP_OUT, RADIUS = (200, 100), 40
 FAR = 150
 
@@ -75,7 +75,7 @@ class PushT:
 
     # --- the robot's API (Step 2) -------------------------------------------------------------------
     def block(self, point=COM):
-        """A point of the block in the arena (px): by default its centre of mass."""
+        """A point of the block in the arena (px): by default its center of mass."""
         return np.array(self.sim.block.local_to_world(point))
 
     def goto(self, p):
@@ -99,7 +99,7 @@ class PushT:
         """The block's remaining error to the goal, as JSON text (the paper's observe of Step 4)."""
         sim, block = self.sim, self.block
         goal = sim.get_goal_pose_body(sim.goal_pose)   # the block at the goal
-        dx, dy = goal.local_to_world(COM) - block()    # at the centre of mass
+        dx, dy = goal.local_to_world(COM) - block()    # at the center of mass
         deg = np.degrees(goal.angle - sim.block.angle)
         deg = (deg + 180) % 360 - 180                  # wrap to [-180, 180)
         position, angle = round(np.hypot(dx, dy)), round(abs(deg))

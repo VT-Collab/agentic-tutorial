@@ -238,7 +238,7 @@ function loadTransformers(name, spec, g, onProgress, opts, { relax, signal } = {
       }
     };
     worker.postMessage({ type: "load", repo: spec.repo, revision: spec.revision, device: spec.device || "webgpu",
-      dtype: spec.dtypes[g?.f16 ? 0 : 1] });
+      dtype: spec.dtypes[g?.f16 ? 0 : 1], file: spec.weights.path });
   });
 }
 

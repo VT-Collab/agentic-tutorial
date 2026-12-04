@@ -154,7 +154,7 @@ self.onmessage = async ({ data: m }) => {
       try { store = await caches.open(T.env.cacheKey); } catch {}     // no Cache API (private windows): plain download
       T.env.fetch = pinnedFetch(store, m.repo, m.revision);
       if (store) {
-        const file = `onnx/model${m.dtype === "fp32" ? "" : `_${m.dtype}`}.onnx`;
+        const file = m.file;
         const url = `${T.env.remoteHost.replace(/\/$/, "")}/${m.repo}/resolve/${encodeURIComponent(m.revision)}/${file}`;
         if (await prefetch(store, url, file)) {
           Object.assign(T.env, { useCustomCache: true, customCache: pieceCache(store) });

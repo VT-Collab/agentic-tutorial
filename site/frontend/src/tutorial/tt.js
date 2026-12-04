@@ -412,7 +412,7 @@ function save(cell) {
     if (!saveFailed) { saveFailed = true; $("save-note").hidden = false; }
   }
 }
-// GitHub's dark colours for the editor
+// GitHub's dark colors for the editor
 const dark = [
   EditorView.theme({
     "&": { color: "#e6edf3", backgroundColor: "#0d1117" },
@@ -970,6 +970,8 @@ function progress(r, name) {
 const starting = (name) => progress({ progress: 0, text: `Starting ${name}…` }, name);
 
 const where = (name) => (MODELS[name].device === "wasm" ? "CPU" : "GPU");
+const phone = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);      // iPads say Macintosh
 
 function modelLoaded(name) {
   delete background[name];
@@ -1026,7 +1028,9 @@ async function showModel({ first = false } = {}) {
     $("load").hidden = false;
     $("load").disabled = false;
     $("load").textContent = `Load ${name}`;
-    const runs = `${name} runs on your ${where(name)}${where(name) === "CPU" ? ", more slowly than on a GPU" : ""}. `;
+    const runs = MODELS[name].phone
+      ? `On a phone, the page uses ${name}, a smaller 8-bit copy of the paper's model: the full model needs more memory than a phone has. It may not work as well. `
+      : `${name} runs on your ${where(name)}${where(name) === "CPU" ? ", more slowly than on a GPU" : ""}. `;
     const noGpu = `No WebGPU in this browser, so the model runs on your CPU: ${name}, `;
     const standIn = "Or pick the stand-in, a few if-statements that need no download.";
     card(first ? `${noGpu}${MODELS[name].size} the first time. ${standIn}` : runs + `It downloads once (${MODELS[name].size}), then stays cached.`);
@@ -1062,10 +1066,11 @@ async function setupModelCard() {
   models.setPromptAdvice(`Send the model less of the context (the Context section is about that)${g
     ? ", or pick LittleLamb-0.3B, which runs on the GPU." : ", or open the page in a browser with WebGPU and pick the GPU model."}`);
   for (const name of Object.keys(MODELS)) {
+    if (!!MODELS[name].phone !== phone) continue;
     if (g || where(name) === "CPU") $("model").add(new Option(`${name} (${MODELS[name].size}, on your ${where(name)})`, name));
   }
   $("model").add(new Option("Stand-in (no model, runs anywhere)", STAND_IN));
-  $("model").value = g ? "LittleLamb-0.3B" : "LittleLamb-0.3B-CPU";       // the paper's model
+  $("model").value = phone ? "LittleLamb-0.3B-8bit" : g ? "LittleLamb-0.3B" : "LittleLamb-0.3B-CPU";       // the paper's model, where it fits
   const saved = load("tt-model");
   if ([...$("model").options].some((o) => o.value === saved)) $("model").value = saved;
   menuModel = $("model").value;
@@ -1086,7 +1091,7 @@ async function setupModelCard() {
   $("load").after(remove);
   remove.onclick = async () => {
     const name = $("model").value;
-    const shared = MODELS[name].engine === "transformers" ? " Both LittleLamb options use this copy." : "";
+    const shared = MODELS[name].engine === "transformers" && !phone ? " Both LittleLamb options use this copy." : "";
     if (!confirm(`Remove ${name} (${MODELS[name].size}) from this browser?${shared} Loading it again downloads it again.`)) return;
     remove.disabled = true;
     try {
@@ -1098,7 +1103,7 @@ async function setupModelCard() {
     remove.disabled = false;
   };
   setupFolder(g);
-  await showModel({ first: !g });
+  await showModel({ first: !g && !phone });
 }
 // the visitor's own copy of the model files (models.importFolder)
 function setupFolder(g) {

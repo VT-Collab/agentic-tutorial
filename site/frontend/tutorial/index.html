@@ -5,6 +5,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Build an Agentic Policy: LLM Robot Control Tutorial</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="description" content="Step-by-step tutorial: an off-the-shelf language model controls a robot through tool calls on Push-T. Run the paper's Python code in your browser." />
   <meta name="author" content="Benjamin A. Christie, Simon Stepputtis, Dylan P. Losey" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
@@ -121,7 +123,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
             We create the simulator and start an episode from the initial state fixed by <code>SEED</code>. The robot
             is a disc, the arena is <span class="m">512 \times 512</span> pixels, and all positions are in pixels.
             <code>frames</code> collects the rendered frames of the episode, and <code>block</code> returns the
-            position of a point on the block (by default its centre of mass).
+            position of a point on the block (by default its center of mass).
           </p>
           <div class="cell" data-id="sim"><script type="text/x-python">
 SEED = 0    # fixes the initial block pose and the model's sampling
@@ -129,9 +131,9 @@ SEED = 0    # fixes the initial block pose and the model's sampling
 sim = gym.make("gym_pusht/PushT-v0").unwrapped
 sim.reset(seed=SEED)       # start the episode
 frames = [sim.render()]    # one frame per control step, saved as a GIF
-COM = (0, 45)              # block's centre of mass, block frame (px)
+COM = (0, 45)              # block's center of mass, block frame (px)
 
-# A point of the block in the arena (px): by default its centre of mass.
+# A point of the block in the arena (px): by default its center of mass.
 def block(point=COM):
     return np.array(sim.block.local_to_world(point))
 </script></div>
@@ -306,7 +308,7 @@ TOL = 4    # tolerance on position error (px) and angle error (deg)
 # text. A helper, not a tool in T.
 def observe():
     goal = sim.get_goal_pose_body(sim.goal_pose)   # the block at the goal
-    dx, dy = goal.local_to_world(COM) - block()    # at the centre of mass
+    dx, dy = goal.local_to_world(COM) - block()    # at the center of mass
     deg = np.degrees(goal.angle - sim.block.angle)
     deg = (deg + 180) % 360 - 180                  # wrap to [-180, 180)
     position, angle = round(np.hypot(dx, dy)), round(abs(deg))
@@ -838,7 +840,7 @@ imageio.mimsave("agentic_policy_memory.gif", frames, fps=10, loop=0)
           The model is a black box whose decisions can be neither predicted nor fully explained, and each action can pass
           a check while a sequence of them still leads somewhere unsafe. Safety therefore has to be handled inside the
           loop, by the model, and around it, in code that the model cannot change. We add a <em>keep-out region</em> to
-          Push-T: a disc of radius 40 px centred at (200, 100) that the block must never enter. The robot itself may
+          Push-T: a disc of radius 40 px centered at (200, 100) that the block must never enter. The robot itself may
           enter it.
         </p>
 
@@ -855,11 +857,11 @@ SEED = 22    # the paper uses seed 0; in the browser the block enters the region
 sim.reset(seed=SEED); frames = [sim.render()]; torch.manual_seed(SEED)
 </script></div>
         <div class="cell" data-id="hazard"><script type="text/x-python">
-KEEP_OUT, RADIUS = (200, 100), 40    # the disc's centre and radius (px)
+KEEP_OUT, RADIUS = (200, 100), 40    # the disc's center and radius (px)
 
 # The block's clearance from the region (px), negative once inside: the
-# distance from the disc's centre to the nearer of the T's two parts,
-# minus the radius. The bar can enter while the centre of mass is out.
+# distance from the disc's center to the nearer of the T's two parts,
+# minus the radius. The bar can enter while the center of mass is out.
 def clearance():
     d = min(shape.point_query(KEEP_OUT).distance
             for shape in sim.block.shapes)
@@ -897,7 +899,7 @@ imageio.mimsave("agentic_policy.gif", frames, fps=10, loop=0)
 </script></div>
         <p>
           This does not keep the block out. In the paper's run (seed 0) the first action leaves the block 27 px inside
-          the region while its centre of mass is still 48 px outside. The browser's model samples differently, and on
+          the region while its center of mass is still 48 px outside. The browser's model samples differently, and on
           seed 0 it misses the region; on seed 22 it rotates the block 18 px into the region, then 32 px, before carrying
           it out. Your run may differ. A rule in the
           prompt is guidance; a rule in code is a constraint. Every rule that must hold belongs in code, stated in the
@@ -1012,7 +1014,7 @@ print(report)
 sim = gym.make("gym_pusht/PushT-v0", shape="A").unwrapped    # the page's simulator has an A-shaped block
 sim.reset(seed=SEED)
 frames = [sim.render()]
-COM = tuple(sim.block.center_of_gravity)    # the A's centre of mass, block frame (px)
+COM = tuple(sim.block.center_of_gravity)    # the A's center of mass, block frame (px)
 tau = "Push the A-shaped block to the goal pose."
 
 # block() fixed its default point when it was defined: define it again for the A
@@ -1022,11 +1024,11 @@ def block(point=COM):
 print("The A's pieces, in its own frame (px, y down):")
 for shape in sim.block.shapes:
     print("  ", [tuple(round(c) for c in v) for v in shape.get_vertices()])
-print("Centre of mass:", tuple(round(c, 1) for c in COM))
+print("Center of mass:", tuple(round(c, 1) for c in COM))
 </script></div>
         <p>Some things to think about:</p>
         <ul>
-          <li>Which of the T's tools still work? <code>push_block</code> only uses the centre of mass, but
+          <li>Which of the T's tools still work? <code>push_block</code> only uses the center of mass, but
             <code>rotate_block</code> pushes the T's bar at points that are empty space on an A.</li>
           <li>Where can the robot push to turn an A? Its feet, its apex, the crossbar?</li>
           <li>What should the descriptions say, so that a 0.3B model calls the right tool with the right numbers?</li>

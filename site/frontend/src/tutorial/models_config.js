@@ -29,4 +29,16 @@ export const MODELS = {
     size: "1.5 GB",
     secondsPerDecision: 5.3,      // measured on a laptop CPU (Step 6 loop, seed 0)
   },
+  "LittleLamb-0.3B-8bit": {
+    // phones only: loading the fp32 weights takes about three copies of them in memory, more than a phone gives a tab
+    engine: "transformers",
+    repo: "jromarllegue/LittleLamb-ToolCalling-ONNX",
+    revision: "0648c524e97cf8c19a190d474427bd986710fda3",
+    device: "wasm",
+    dtypes: ["q8", "q8"],
+    weights: { path: "onnx/model_quantized.onnx", bytes: 378057639 },
+    size: "380 MB",
+    phone: true,
+    secondsPerDecision: 5.3,
+  },
 };

@@ -167,7 +167,7 @@ class PushTEnv:
 
     @staticmethod
     def add_polys(space, position, angle, polys, mass=1.0):
-        """A rigid block made of convex pieces; its centre of mass is the area-weighted centre of the pieces."""
+        """A rigid block made of convex pieces; its center of mass is the area-weighted center of the pieces."""
         shapes = [pymunk.Poly(None, p) for p in polys]
         areas = [s.area for s in shapes]
         frac = [a / sum(areas) for a in areas]
