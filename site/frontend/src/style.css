@@ -139,6 +139,7 @@ form { display: flex; gap: 6px; margin: 0; }
   #hud { grid-template-columns: 1fr auto; }
   #harness { grid-column: 1 / -1; }
 }
+@media (max-width: 800px) { #harness { max-height: 30vh; } }      /* inside the 50vh scene, its tabs in view */
 
 #log-wrap { position: relative; flex: 1; min-height: 0; }
 #latest {

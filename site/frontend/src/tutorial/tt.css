@@ -120,6 +120,21 @@ details summary { cursor: pointer; }
   #panel { max-height: 40vh; }
   #arena { width: min(100%, 24vh); }
 }
+@media (max-width: 600px) {      /* phones: the arena beside its numbers, so the page keeps most of the screen */
+  #panel:not(.folded) { display: grid; grid-template-columns: 40vw minmax(0, 1fr); grid-template-rows: auto auto 1fr; }
+  #panel:not(.folded) #arena { grid-row: 1 / 4; width: 40vw; }
+  #panel:not(.folded) #stats { flex-direction: column; align-items: flex-start; gap: 2px; border-top: 0; padding: 8px 12px 4px; font-size: 14px; }
+  #panel:not(.folded) .cov { margin-left: 0; }
+  #panel:not(.folded) .cov i { width: 56px; }
+  #panel:not(.folded) #legend { flex-wrap: wrap; gap: 4px 10px; padding: 0 12px 4px; font-size: 12px; }
+  #panel:not(.folded) #runbar { align-self: end; flex-wrap: wrap; padding: 4px 12px 8px; }
+  #episodes-head, #log { grid-column: 1 / -1; }
+  #log { max-height: 64px; min-height: 0; padding: 6px 12px 8px; }
+  #log:empty { display: none; }
+  #notebook { padding: 16px 14px 60px; }
+  .cell .cm-editor { font-size: 12.5px; }
+  .out { font-size: 12px; }
+}
 
 /* paper layout */
 h3 { font-size: 20px; margin: 34px 0 4px; }
@@ -203,7 +218,7 @@ h2 .run-section:hover:not(:disabled) { background: var(--accent); color: var(--o
   #notebook header { padding-top: 34px; }
   #notebook :is(h2, h3, h4, section) { scroll-margin-top: 48px; }    /* clear of the Home button */
 }
-@media (max-width: 1000px) { main { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1000px) { main { grid-template-columns: minmax(0, 1fr); } #toc { position: absolute; } }   /* Home scrolls away */
 
 /* draggable borders between the columns (layout.js) */
 .gutter { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 15; cursor: col-resize; touch-action: none; }

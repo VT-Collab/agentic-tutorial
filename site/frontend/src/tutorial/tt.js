@@ -725,7 +725,7 @@ addEventListener("keydown", (e) => {
 });
 
 // Below 1000 px the arena panel is pinned to the bottom of the screen. The reader can fold it to one line (the status
-// and Stop); on a short screen it starts folded, and opens when a run starts (unless the reader chose). Scrolling to a
+// and Stop); on a phone or a short screen it starts folded, and opens when a run starts (unless the reader chose). Scrolling to a
 // cell leaves it clear of the panel.
 let panelChosen = false;
 function foldPanel(on) {
@@ -734,7 +734,7 @@ function foldPanel(on) {
   $("panel-toggle").setAttribute("aria-expanded", String(!on));
 }
 $("panel-toggle").onclick = () => { panelChosen = true; foldPanel(!$("panel").classList.contains("folded")); };
-foldPanel(matchMedia("(max-width: 1000px) and (max-height: 560px)").matches);
+foldPanel(matchMedia("(max-width: 600px), (max-width: 1000px) and (max-height: 560px)").matches);
 new MutationObserver(() => {
   if (!$("stop").hidden && !panelChosen && $("panel").classList.contains("folded")) foldPanel(false);
 }).observe($("stop"), { attributes: true, attributeFilter: ["hidden"] });

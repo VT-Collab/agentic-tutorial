@@ -63,6 +63,11 @@ footer .wrap + .wrap { margin-top: 18px; }
 footer p a { color: var(--accent); }
 
 @media (max-width: 900px) { .cards { grid-template-columns: 1fr; } h1 { font-size: 46px; } .hero { padding-top: 48px; } }
+@media (max-width: 600px) {      /* phones: the arXiv button on its own line, as before */
+  h1 { font-size: 38px; } .eyebrow { font-size: 12px; letter-spacing: 0.08em; } .lede { font-size: 19px; } .hero { padding: 36px 0 36px; }
+  .authors { display: block; }
+  .paper { display: block; width: fit-content; margin-top: 20px; padding: 11px 20px; font-size: 17px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+}
 .about { margin: 48px 0 0; max-width: 760px; }
 .about h2 { font-size: 22px; margin: 0 0 8px; }
 .about code { font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; background: var(--panel); padding: 1px 4px; border-radius: 3px; }
